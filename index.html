@@ -30,7 +30,10 @@ textarea.in{height:auto;min-height:70px;padding:10px 12px}
 .seg button.on{background:var(--indigo);color:#fff}
 .step{width:44px;height:44px;border-radius:10px;border:1px solid var(--field);background:#fff;font-size:22px;line-height:1}
 .step.plus{background:var(--indigo);color:#fff;border:0}
-.qty{width:34px;text-align:center;font-size:18px;font-weight:700}
+.qty{width:56px;height:44px;text-align:center;font-size:18px;font-weight:700;border:1px solid var(--field);border-radius:10px;background:#fff;color:inherit;font-family:inherit;-moz-appearance:textfield;appearance:textfield;padding:0}
+.qty::-webkit-outer-spin-button,.qty::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.orow{display:flex;gap:6px;align-items:center}.orow .in{min-width:0}
+.x{width:40px;height:44px;border:0;background:none;font-size:22px;color:var(--muted);flex:none}
 .btn{min-height:48px;border-radius:12px;border:0;font-weight:700;font-size:16px;padding:0 16px;width:100%;cursor:pointer}
 .btn.main{background:var(--amber);color:var(--ink)}
 .btn.indigo{background:var(--indigo);color:#fff}
@@ -214,16 +217,21 @@ function renderRegister(b) {
 
 // ===================================================== เบิกของ
 function renderNew() {
-  const b = S.boot; setHead('เบิกของ', 'ผู้เบิก: ' + (b.me.nick || b.me.name) + (b.me.dept ? ' · ' + b.me.dept : ''));
+  const b = S.boot;
+  const who = (b.people || []).find(p => p.pid === S.asPid) || b.me;
+  setHead('เบิกของ', 'ผู้เบิก: ' + (who.nick || who.name) + (who.dept ? ' · ' + who.dept : '') + (who !== b.me ? ' (เบิกแทน)' : ''));
   if (!S.cat) S.cat = (b.cats[0] || {}).id;
+  if (!S.others) S.others = [];
   const branch = store.get('branch') || '';
   $('#app').innerHTML = `
+    ${b.me.canProxy ? `<label class="f">เบิกในชื่อ (ฝ่ายจัดการเบิกแทนได้)<select class="in" id="asPid"><option value="">ตัวเอง (${esc(b.me.nick || b.me.name)})</option>${(b.people || []).filter(p => p.pid !== b.me.pid).map(p => `<option value="${esc(p.pid)}" ${p.pid === S.asPid ? 'selected' : ''}>${esc(p.nick ? p.nick + ' · ' + p.name : p.name)}${p.dept ? ' (' + esc(p.dept) + ')' : ''}</option>`).join('')}</select></label>` : ''}
     <label class="f">เบิกไปใช้ที่<select class="in" id="branch"><option value="">เลือกสาขา</option>${b.branches.map(x => `<option ${x === branch ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
     <input class="in" id="q" type="search" placeholder="ค้นหาของ เช่น ทิชชู่ น้ำดื่ม" aria-label="ค้นหาของ" autocomplete="off">
     <div class="seg" id="cats" role="tablist">${b.cats.map(c => `<button role="tab" data-c="${c.id}" class="${c.id === S.cat ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div>
     <div id="items" style="display:flex;flex-direction:column;gap:8px"></div>
     <div id="unitWrap" hidden><label class="f">เลขยูนิต (ของแจกลูกบ้าน)<input class="in" id="unit" placeholder="เช่น BP-38" autocapitalize="characters"></label></div>
-    <label class="f">ของที่ไม่มีในรายการ<input class="in" id="other" placeholder="พิมพ์ชื่อของและจำนวน"></label>
+    <div class="f"><b style="font-size:15px">ของที่ไม่มีในรายการ</b><div id="others" style="display:flex;flex-direction:column;gap:8px"></div>
+      <button class="btn ghost" id="addOther" type="button">+ เพิ่มของที่ไม่มีในรายการ</button></div>
     <details><summary class="muted" style="padding:6px 0;cursor:pointer">เบิกแทนคนอื่น / หมายเหตุ</summary>
       <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px">
       <label class="f">เบิกแทน (เช่น แม่บ้าน)<input class="in" id="for"></label>
@@ -231,8 +239,10 @@ function renderNew() {
     <div id="msg"></div>`;
   $('#app').querySelectorAll('.seg button').forEach(x => x.onclick = () => { S.cat = x.dataset.c; renderNew(); });
   $('#branch').onchange = e => store.set('branch', e.target.value);
+  if ($('#asPid')) $('#asPid').onchange = e => { S.asPid = e.target.value || null; renderNew(); };
+  $('#addOther').onclick = () => { S.others.push({ name: '', qty: 1, cat: S.cat }); drawOthers(true); };
   $('#q').oninput = () => { $('#cats').style.display = $('#q').value.trim() ? 'none' : ''; drawItems(); };
-  drawItems(); drawFoot();
+  drawItems(); drawOthers(); drawFoot();
   $('#foot').onclick = e => { if (e.target.id === 'send') submitNew(e.target); };
 }
 function drawItems() {
@@ -242,27 +252,58 @@ function drawItems() {
     <div class="card" style="flex-direction:row;align-items:center;padding:10px 12px">
       <div class="grow"><div style="font-weight:500">${esc(i.name)}</div><div class="muted small">${esc(i.unit)}${k ? ' · ' + esc(catName(i.cat)) : ''}${i.needUnit ? ' · ต้องใส่เลขยูนิต' : ''}</div></div>
       <button class="step" data-d="-1" data-i="${i.id}" aria-label="ลด ${esc(i.name)}">−</button>
-      <div class="qty" id="q_${i.id}">${S.cart[i.id] || 0}</div>
+      <input class="qty" id="q_${i.id}" data-i="${i.id}" type="number" inputmode="numeric" min="0" step="1" value="${S.cart[i.id] || 0}" aria-label="จำนวน ${esc(i.name)}">
       <button class="step plus" data-d="1" data-i="${i.id}" aria-label="เพิ่ม ${esc(i.name)}">+</button>
-    </div>`).join('') : (k ? '<div class="muted">ไม่พบ "' + esc(k) + '" พิมพ์ในช่อง "ของที่ไม่มีในรายการ" ได้</div>' : '<div class="muted">ยังไม่มีสินค้าในหมวดนี้</div>');
+    </div>`).join('') : (k ? '<div class="muted">ไม่พบ "' + esc(k) + '"</div><button class="btn ghost" id="addK" type="button">+ เพิ่ม "' + esc(k) + '" เป็นของที่ไม่มีในรายการ</button>' : '<div class="muted">ยังไม่มีสินค้าในหมวดนี้</div>');
   $('#items').querySelectorAll('.step').forEach(btn => btn.onclick = () => {
     const id = btn.dataset.i; S.cart[id] = Math.max(0, (S.cart[id] || 0) + Number(btn.dataset.d));
-    $('#q_' + id).textContent = S.cart[id]; drawFoot();
+    $('#q_' + id).value = S.cart[id]; drawFoot();
   });
+  $('#items').querySelectorAll('input.qty').forEach(inp => {
+    inp.onfocus = () => inp.select();
+    inp.oninput = () => { S.cart[inp.dataset.i] = Math.max(0, Math.floor(Number(inp.value) || 0)); drawFoot(); };
+    inp.onblur = () => { inp.value = S.cart[inp.dataset.i] || 0; };
+  });
+  if ($('#addK')) $('#addK').onclick = () => {
+    S.others.push({ name: $('#q').value.trim(), qty: 1, cat: S.cat });
+    $('#q').value = ''; $('#cats').style.display = ''; drawItems(); drawOthers(); drawFoot();
+    $('#others').lastElementChild && $('#others').lastElementChild.scrollIntoView({ block: 'center' });
+  };
+}
+function drawOthers(focusLast) {
+  const cats = S.boot.cats;
+  $('#others').innerHTML = S.others.map((o, n) => `<div class="card" style="padding:10px;gap:8px">
+    <div class="orow"><input class="in grow" data-o="${n}" data-k="name" placeholder="ชื่อของ เช่น ถ่าน AA" value="${esc(o.name)}" aria-label="ชื่อของที่ไม่มีในรายการ">
+      <button class="x" data-del="${n}" type="button" aria-label="ลบรายการนี้">×</button></div>
+    <div class="orow"><span class="muted small" style="flex:none">จำนวน</span><input class="qty" data-o="${n}" data-k="qty" type="number" inputmode="numeric" min="1" value="${o.qty || ''}" aria-label="จำนวน">
+      ${cats.length > 1 ? `<select class="in grow" data-o="${n}" data-k="cat" aria-label="หมวด">${cats.map(c => `<option value="${c.id}" ${c.id === o.cat ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}</div>
+  </div>`).join('');
+  $('#others').querySelectorAll('[data-o]').forEach(el => el.oninput = el.onchange = () => {
+    const o = S.others[el.dataset.o], k = el.dataset.k;
+    o[k] = k === 'qty' ? Math.max(0, Math.floor(Number(el.value) || 0)) : el.value; drawFoot();
+  });
+  $('#others').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { S.others.splice(Number(b.dataset.del), 1); drawOthers(); drawFoot(); });
+  if (focusLast) { const ins = $('#others').querySelectorAll('[data-k=name]'); if (ins.length) ins[ins.length - 1].focus(); }
+  if ($('#foot') && !$('#foot').hidden) layoutBottom();
 }
 function drawFoot() {
-  const n = Object.values(S.cart).filter(x => x > 0).length;
+  const n = Object.values(S.cart).filter(x => x > 0).length + (S.others || []).filter(o => o.name.trim()).length;
   const needUnit = Object.keys(S.cart).some(id => S.cart[id] > 0 && itemById(id).needUnit);
   $('#unitWrap').hidden = !needUnit;
-  setFoot(`<button class="btn main" id="send">ส่งใบเบิก (${n} รายการ)</button>`);
+  const label = `ส่งใบเบิก (${n} รายการ)`, cur = $('#send');
+  if (cur && !$('#foot').hidden) { if (cur.textContent !== label && !cur.disabled) cur.textContent = label; return; }
+  setFoot(`<button class="btn main" id="send">${label}</button>`);
 }
 async function submitNew(btn) {
   const lines = Object.keys(S.cart).filter(id => S.cart[id] > 0).map(id => ({ itemId: id, qty: S.cart[id] }));
   await busy(btn, async () => {
     try {
-      const ids = await api('submitRequest', { branch: $('#branch').value, unitNo: $('#unit').value, other: $('#other').value, otherCat: S.cat, forWhom: $('#for').value, note: $('#note').value, lines });
-      S.cart = {};
-      $('#app').innerHTML = `<div class="okbox">ส่งใบเบิกแล้ว ${ids.map(esc).join(', ')}${ids.length > 1 ? '<br>ของต่างหมวดแยกเป็น ' + ids.length + ' ใบ ส่งถึงผู้ดูแลแต่ละหมวด' : ''}</div>
+      const others = S.others.filter(o => o.name.trim());
+      if (others.some(o => !(o.qty > 0))) throw new Error('ใส่จำนวนของที่ไม่มีในรายการให้ครบ');
+      const ids = await api('submitRequest', { branch: $('#branch').value, unitNo: $('#unit').value, others, asPid: S.asPid || '', forWhom: $('#for').value, note: $('#note').value, lines });
+      const forName = S.asPid ? ((S.boot.people || []).find(p => p.pid === S.asPid) || {}).nick : '';
+      S.cart = {}; S.others = [];
+      $('#app').innerHTML = `<div class="okbox">ส่งใบเบิกแล้ว ${ids.map(esc).join(', ')}${forName ? '<br>ในชื่อ ' + esc(forName) + ' (ผลการจัดของจะแจ้งที่ LINE ของ ' + esc(forName) + ')' : ''}${ids.length > 1 ? '<br>ของต่างหมวดแยกเป็น ' + ids.length + ' ใบ ส่งถึงผู้ดูแลแต่ละหมวด' : ''}</div>
         <button class="btn ghost" id="again">เบิกเพิ่ม</button><button class="btn indigo" id="see">ดูใบของฉัน</button>`;
       setFoot('');
       $('#again').onclick = () => renderNew(); $('#see').onclick = () => { S.tab = 'mine'; route(); };
@@ -278,7 +319,7 @@ async function renderMine() {
     const [mine, others] = await Promise.all([api('myRequests'), branch ? api('branchRequests', { branch }) : []]);
     const card = (r, mineCard) => `<div class="card">
       <div class="between"><b>${esc(r.id)}</b>${statusPill(r.status)}</div>
-      <div class="muted">${esc(r.createdShort)} · ${esc(r.branch)}${r.unitNo ? ' · ยูนิต ' + esc(r.unitNo) : ''}${mineCard ? '' : ' · ' + esc(r.pname)}</div>
+      <div class="muted">${esc(r.createdShort)} · ${esc(r.branch)}${r.unitNo ? ' · ยูนิต ' + esc(r.unitNo) : ''}${mineCard && !r.byMe ? '' : ' · ' + esc(r.pname)}${r.byName ? ' · ' + (r.byMe ? 'คุณ' : esc(r.byName)) + 'กดเบิกแทน' : ''}</div>
       <div>${r.lines.map(l => esc(l.name) + ' × ' + (l.issued != null ? l.issued : l.qty) + ' ' + esc(l.unit)).join('<br>')}${r.other ? '<br>อื่นๆ: ' + esc(r.other) : ''}</div>
       ${r.reason ? `<div class="small" style="color:var(--red)">เหตุผล: ${esc(r.reason)}</div>` : ''}
       ${r.issuedBy && r.status !== 'ไม่อนุมัติ' ? `<div class="muted small">ผู้จ่าย: ${esc(r.issuedBy)}</div>` : ''}
@@ -303,7 +344,7 @@ async function renderQueue() {
     setHead('รอจัดของ', list.length + ' ใบ');
     $('#app').innerHTML = list.length ? list.map(r => `<button class="card" style="border:0;text-align:left;cursor:pointer" data-id="${esc(r.id)}">
       <div class="between"><b>${esc(r.id)} · ${esc(r.branch)}</b><span class="pill ${r.mine ? 'p-wait' : 'p-off'}">${esc(catName(r.cat))}</span></div>
-      <div class="muted">${esc(r.pname)}${r.forWhom ? ' (แทน ' + esc(r.forWhom) + ')' : ''} · ${esc(r.createdShort)}</div>
+      <div class="muted">${esc(r.pname)}${r.forWhom ? ' (แทน ' + esc(r.forWhom) + ')' : ''}${r.byName ? ' · ' + esc(r.byName) + 'กดเบิกแทน' : ''} · ${esc(r.createdShort)}</div>
       <div>${r.lines.map(l => esc(l.name) + ' × ' + l.qty).join(', ')}${r.other ? (r.lines.length ? ', ' : '') + 'อื่นๆ: ' + esc(r.other) : ''}</div></button>`).join('')
       : '<div class="okbox">ไม่มีใบรอจัดของ</div>';
     $('#app').querySelectorAll('[data-id]').forEach(b => b.onclick = () => renderPrepare(b.dataset.id));
@@ -318,7 +359,7 @@ async function renderPrepare(id, openReject) {
     if (r.status !== 'รอจัดของ') { $('#app').innerHTML = `<div class="card"><div class="between"><b>${esc(r.id)}</b>${statusPill(r.status)}</div><div class="muted">${esc(r.issuedBy || '')} ${esc(r.issuedAt || '')}</div></div><button class="btn ghost" id="back">กลับ</button>`; $('#back').onclick = () => { S.q = null; renderQueue(); }; return; }
     let photo = null; const needPhoto = r.lines.some(l => l.needPhoto);
     $('#app').innerHTML = `
-      <div class="muted">ผู้เบิก: ${esc(r.pname)}${r.forWhom ? ' (แทน ' + esc(r.forWhom) + ')' : ''} · ${esc(r.created)}${r.unitNo ? ' · ยูนิต ' + esc(r.unitNo) : ''}</div>
+      <div class="muted">ผู้เบิก: ${esc(r.pname)}${r.forWhom ? ' (แทน ' + esc(r.forWhom) + ')' : ''}${r.byName ? ' · ' + esc(r.byName) + 'กดเบิกแทน' : ''} · ${esc(r.created)}${r.unitNo ? ' · ยูนิต ' + esc(r.unitNo) : ''}</div>
       ${r.lines.map(l => `<div class="card">
         <div style="font-weight:700">${esc(l.name)}</div>
         <div class="muted">ขอ ${l.qty} · คงเหลือ ${l.onHand} ${esc(l.unit)}${l.last ? ' · สาขานี้เบิกครั้งก่อน ' + esc(l.last) : ''}</div>
