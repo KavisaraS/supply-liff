@@ -39,7 +39,7 @@ textarea.in{height:auto;min-height:70px;padding:10px 12px}
 .btn:disabled{opacity:.5}
 .pill{border-radius:99px;padding:2px 10px;font-size:13px;font-weight:700;white-space:nowrap}
 .p-wait{background:#FFE9BD}.p-done{background:#DCE8FF}.p-ok{background:#D8F0E3;color:var(--green)}.p-off{background:#E3E5EE}.p-bad{background:#F8DAD3;color:var(--red)}
-.foot{position:fixed;left:0;right:0;bottom:62px;background:#fff;border-top:1px solid var(--line);padding:10px 16px;z-index:6}
+.foot{position:fixed;left:0;right:0;bottom:var(--nav-h,64px);background:#fff;border-top:1px solid var(--line);padding:10px 16px;z-index:6}
 .foot .btn{max-width:528px;margin:0 auto;display:block}
 nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;z-index:7;padding-bottom:env(safe-area-inset-bottom)}
 nav button{flex:1;border:0;background:none;padding:10px 0 12px;font-size:13px;color:var(--muted);position:relative;min-height:56px}
@@ -97,7 +97,13 @@ async function api(fn, args) {
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
 function showErr(el, e) { el.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 function setHead(t, sub) { $('#title').textContent = t; $('#subtitle').textContent = sub || ''; }
-function setFoot(html) { const f = $('#foot'); f.hidden = !html; f.innerHTML = html || ''; $('#app').style.paddingBottom = html ? '150px' : '90px'; }
+function layoutBottom() {
+  const nav = $('#nav'), f = $('#foot'), navH = nav.hidden ? 0 : nav.offsetHeight;
+  document.documentElement.style.setProperty('--nav-h', navH + 'px');
+  $('#app').style.paddingBottom = (navH + (f.hidden ? 0 : f.offsetHeight) + 24) + 'px';
+}
+function setFoot(html) { const f = $('#foot'); f.hidden = !html; f.innerHTML = html || ''; layoutBottom(); }
+window.addEventListener('resize', layoutBottom);
 function loading() { $('#app').innerHTML = '<div class="skel"></div><div class="skel"></div><div class="skel"></div>'; }
 async function busy(btn, fn) { const t = btn.textContent; btn.disabled = true; btn.textContent = 'กำลังบันทึก…'; try { return await fn(); } finally { btn.disabled = false; btn.textContent = t; } }
 
@@ -175,6 +181,7 @@ function renderNav() {
   const nav = $('#nav'); nav.hidden = false;
   nav.innerHTML = tabs.map(([k, l]) => `<button data-t="${k}" class="${S.tab === k ? 'on' : ''}" aria-label="${l}">${svg(k)}${l}${k === 'queue' && S.boot.pendingCount ? `<span class="badge">${S.boot.pendingCount}</span>` : ''}</button>`).join('');
   nav.querySelectorAll('button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; S.q = new URLSearchParams(); route(); });
+  layoutBottom();
 }
 
 function route() {
@@ -212,7 +219,8 @@ function renderNew() {
   const branch = store.get('branch') || '';
   $('#app').innerHTML = `
     <label class="f">เบิกไปใช้ที่<select class="in" id="branch"><option value="">เลือกสาขา</option>${b.branches.map(x => `<option ${x === branch ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
-    <div class="seg" role="tablist">${b.cats.map(c => `<button role="tab" data-c="${c.id}" class="${c.id === S.cat ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div>
+    <input class="in" id="q" type="search" placeholder="ค้นหาของ เช่น ทิชชู่ น้ำดื่ม" aria-label="ค้นหาของ" autocomplete="off">
+    <div class="seg" id="cats" role="tablist">${b.cats.map(c => `<button role="tab" data-c="${c.id}" class="${c.id === S.cat ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div>
     <div id="items" style="display:flex;flex-direction:column;gap:8px"></div>
     <div id="unitWrap" hidden><label class="f">เลขยูนิต (ของแจกลูกบ้าน)<input class="in" id="unit" placeholder="เช่น BP-38" autocapitalize="characters"></label></div>
     <label class="f">ของที่ไม่มีในรายการ<input class="in" id="other" placeholder="พิมพ์ชื่อของและจำนวน"></label>
@@ -223,18 +231,20 @@ function renderNew() {
     <div id="msg"></div>`;
   $('#app').querySelectorAll('.seg button').forEach(x => x.onclick = () => { S.cat = x.dataset.c; renderNew(); });
   $('#branch').onchange = e => store.set('branch', e.target.value);
+  $('#q').oninput = () => { $('#cats').style.display = $('#q').value.trim() ? 'none' : ''; drawItems(); };
   drawItems(); drawFoot();
   $('#foot').onclick = e => { if (e.target.id === 'send') submitNew(e.target); };
 }
 function drawItems() {
-  const list = S.boot.items.filter(i => i.cat === S.cat);
+  const k = ($('#q') && $('#q').value.trim().toLowerCase()) || '';
+  const list = k ? S.boot.items.filter(i => i.name.toLowerCase().includes(k)) : S.boot.items.filter(i => i.cat === S.cat);
   $('#items').innerHTML = list.length ? list.map(i => `
     <div class="card" style="flex-direction:row;align-items:center;padding:10px 12px">
-      <div class="grow"><div style="font-weight:500">${esc(i.name)}</div><div class="muted small">${esc(i.unit)}${i.needUnit ? ' · ต้องใส่เลขยูนิต' : ''}</div></div>
+      <div class="grow"><div style="font-weight:500">${esc(i.name)}</div><div class="muted small">${esc(i.unit)}${k ? ' · ' + esc(catName(i.cat)) : ''}${i.needUnit ? ' · ต้องใส่เลขยูนิต' : ''}</div></div>
       <button class="step" data-d="-1" data-i="${i.id}" aria-label="ลด ${esc(i.name)}">−</button>
       <div class="qty" id="q_${i.id}">${S.cart[i.id] || 0}</div>
       <button class="step plus" data-d="1" data-i="${i.id}" aria-label="เพิ่ม ${esc(i.name)}">+</button>
-    </div>`).join('') : '<div class="muted">ยังไม่มีสินค้าในหมวดนี้</div>';
+    </div>`).join('') : (k ? '<div class="muted">ไม่พบ "' + esc(k) + '" พิมพ์ในช่อง "ของที่ไม่มีในรายการ" ได้</div>' : '<div class="muted">ยังไม่มีสินค้าในหมวดนี้</div>');
   $('#items').querySelectorAll('.step').forEach(btn => btn.onclick = () => {
     const id = btn.dataset.i; S.cart[id] = Math.max(0, (S.cart[id] || 0) + Number(btn.dataset.d));
     $('#q_' + id).textContent = S.cart[id]; drawFoot();
