@@ -718,7 +718,7 @@ function renderPoForm(preIds) {
     const total = lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitPrice || 0), 0);
     $('#app').innerHTML = `
       <div class="seg"><button data-p="โอน" class="${pay === 'โอน' ? 'on' : ''}">โอนให้ร้าน</button><button data-p="เงินสด" class="${pay === 'เงินสด' ? 'on' : ''}">เงินสด (คนรถซื้อ)</button></div>
-      <div class="muted small">${pay === 'โอน' ? 'ระบบออกใบประกอบสำคัญจ่าย PDF ให้เปิดพิมพ์แล้วนำส่งบัญชีเอง' : 'ไม่ออก PDF · ระบบแสดงข้อมูลให้ลอกลงเล่มใบเบิกเงินของบัญชี และปิดยอดภายในวัน'}</div>
+      <div class="muted small">${pay === 'โอน' ? 'ระบบออกใบประกอบสำคัญจ่าย PDF ส่งเข้าอีเมลคุณ ให้พิมพ์แล้วนำส่งบัญชี' : 'ไม่ออก PDF · ระบบแสดงข้อมูลให้ลอกลงเล่มใบเบิกเงินของบัญชี และปิดยอดภายในวัน'}</div>
       ${lines.map((l, i) => { const it = itemById(l.itemId); return `<div class="card">
         <div class="between"><b>${esc(it.name || l.itemId)}</b><button class="btn danger" style="width:auto;min-height:36px" data-del="${i}" aria-label="ลบรายการ">ลบ</button></div>
         <div class="muted small">คงเหลือ ${it.onHand != null ? it.onHand : '-'}${it.min ? ' · ขั้นต่ำ ' + it.min : ''}</div>
@@ -758,7 +758,7 @@ function showPoResult(po) {
   setHead(po.id, po.pay + ' · ' + money(po.total) + ' บาท'); setFoot('');
   $('#app').innerHTML = po.pay === 'โอน'
     ? `<div class="okbox">สร้างใบประกอบสำคัญจ่ายแล้ว</div><a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(po.pdf)}" target="_blank" rel="noopener" data-file>เปิด PDF เพื่อพิมพ์</a>
-       <div class="muted">กดเปิด PDF แล้วพิมพ์ เซ็น และนำส่งบัญชีเอง · เมื่อของมาส่งให้กด "รับของแล้ว"</div>
+       <div class="muted">ส่ง PDF เข้าอีเมลของคุณแล้ว (สำเนาถึงฝ่ายจัดการ) · พิมพ์ เซ็น แล้วนำส่งบัญชี · เมื่อของมาส่งให้กด "รับของแล้ว"</div>
        <button class="btn ghost" id="list">กลับหน้าสั่งซื้อ</button>`
     : cashStepsHtml(po, 1) + `<button class="btn ghost" id="list">กลับหน้าสั่งซื้อ</button>`;
   bindCopy(po);
