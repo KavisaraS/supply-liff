@@ -115,6 +115,28 @@ async function api(fn, args) {
   return j.data;
 }
 
+/** เปิดไฟล์ของระบบ (PDF/รูป) ผ่าน API: ไฟล์ใน Drive ยังเป็นส่วนตัว แอปดึงมาเปิดให้ดู/พิมพ์/บันทึก */
+document.addEventListener('click', async e => {
+  const a = e.target.closest && e.target.closest('a[data-file]');
+  if (!a) return;
+  e.preventDefault();
+  if (a.dataset.busy) return;
+  a.dataset.busy = '1'; const t = a.textContent; a.textContent = 'กำลังเปิดไฟล์…';
+  try {
+    const f = await api('fileData', { url: a.getAttribute('href') });
+    const bin = atob(f.data), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u8], { type: f.mime }));
+    if (f.mime.startsWith('image/')) {
+      const s = openSheet(`<img src="${url}" alt="${esc(f.name)}" style="width:100%;border-radius:10px"><a class="btn ghost" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${url}" download="${esc(f.name)}">บันทึกรูป</a><button class="btn ghost" id="cc">ปิด</button>`);
+      $('#cc', s.el).onclick = s.close;
+    } else {
+      const s = openSheet(`<b>${esc(f.name)}</b><div class="muted">กดเปิดแล้วใช้ปุ่มแชร์หรือพิมพ์ของเครื่อง เพื่อสั่งพิมพ์หรือส่งไปเครื่องพิมพ์</div><a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${url}" target="_blank" download="${esc(f.name)}">เปิด PDF</a><button class="btn ghost" id="cc">ปิด</button>`);
+      $('#cc', s.el).onclick = s.close;
+    }
+  } catch (err) { toast(err.message || String(err)); }
+  finally { a.textContent = t; delete a.dataset.busy; }
+});
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
 function showErr(el, e) { el.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 function setHead(t, sub) { $('#title').textContent = t; $('#subtitle').textContent = sub || ''; }
@@ -591,7 +613,7 @@ function historySheet(r) {
       ${r.note ? `<div class="muted">หมายเหตุ: ${esc(r.note)}</div>` : ''}</div>
     <div class="card" style="gap:4px">${r.lines.map(l => `<div class="between"><span>${esc(l.name)}</span><span>ขอ ${l.qty}${l.issued != null ? ' · จ่าย <b>' + l.issued + '</b>' : ''} ${esc(l.unit)}</span></div>`).join('')}
       ${r.other ? `<div class="muted">นอกรายการ: ${esc(r.other)}</div>` : ''}</div>
-    ${r.photo ? `<a class="btn ghost" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(r.photo)}" target="_blank" rel="noopener">ดูรูปส่งมอบ</a>` : ''}
+    ${r.photo ? `<a class="btn ghost" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(r.photo)}" target="_blank" rel="noopener" data-file>ดูรูปส่งมอบ</a>` : ''}
     <button class="btn ghost" id="cc">ปิด</button>`);
   $('#cc', s.el).onclick = s.close;
 }
@@ -696,7 +718,7 @@ function renderPoForm(preIds) {
     const total = lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitPrice || 0), 0);
     $('#app').innerHTML = `
       <div class="seg"><button data-p="โอน" class="${pay === 'โอน' ? 'on' : ''}">โอนให้ร้าน</button><button data-p="เงินสด" class="${pay === 'เงินสด' ? 'on' : ''}">เงินสด (คนรถซื้อ)</button></div>
-      <div class="muted small">${pay === 'โอน' ? 'ระบบออกใบประกอบสำคัญจ่าย PDF ให้พิมพ์ส่งบัญชี' : 'ไม่ออก PDF · ระบบแสดงข้อมูลให้ลอกลงเล่มใบเบิกเงินของบัญชี และปิดยอดภายในวัน'}</div>
+      <div class="muted small">${pay === 'โอน' ? 'ระบบออกใบประกอบสำคัญจ่าย PDF ให้เปิดพิมพ์แล้วนำส่งบัญชีเอง' : 'ไม่ออก PDF · ระบบแสดงข้อมูลให้ลอกลงเล่มใบเบิกเงินของบัญชี และปิดยอดภายในวัน'}</div>
       ${lines.map((l, i) => { const it = itemById(l.itemId); return `<div class="card">
         <div class="between"><b>${esc(it.name || l.itemId)}</b><button class="btn danger" style="width:auto;min-height:36px" data-del="${i}" aria-label="ลบรายการ">ลบ</button></div>
         <div class="muted small">คงเหลือ ${it.onHand != null ? it.onHand : '-'}${it.min ? ' · ขั้นต่ำ ' + it.min : ''}</div>
@@ -735,8 +757,8 @@ function renderPoForm(preIds) {
 function showPoResult(po) {
   setHead(po.id, po.pay + ' · ' + money(po.total) + ' บาท'); setFoot('');
   $('#app').innerHTML = po.pay === 'โอน'
-    ? `<div class="okbox">สร้างใบประกอบสำคัญจ่ายแล้ว</div><a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(po.pdf)}" target="_blank" rel="noopener">เปิด PDF เพื่อพิมพ์</a>
-       <div class="muted">ส่ง PDF เข้าอีเมลที่ตั้งไว้แล้ว (ถ้าตั้งค่าอีเมล) · พิมพ์ เซ็น แล้วส่งบัญชี เมื่อของมาส่งให้กด "รับของแล้ว"</div>
+    ? `<div class="okbox">สร้างใบประกอบสำคัญจ่ายแล้ว</div><a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(po.pdf)}" target="_blank" rel="noopener" data-file>เปิด PDF เพื่อพิมพ์</a>
+       <div class="muted">กดเปิด PDF แล้วพิมพ์ เซ็น และนำส่งบัญชีเอง · เมื่อของมาส่งให้กด "รับของแล้ว"</div>
        <button class="btn ghost" id="list">กลับหน้าสั่งซื้อ</button>`
     : cashStepsHtml(po, 1) + `<button class="btn ghost" id="list">กลับหน้าสั่งซื้อ</button>`;
   bindCopy(po);
@@ -794,7 +816,7 @@ function drawPo(po) {
       catch (err) { showErr($('#msg'), err); }
     });
   } else if (po.status === 'ส่งบัญชีแล้ว') {
-    $('#app').innerHTML = head + `<a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(po.pdf)}" target="_blank" rel="noopener">เปิด PDF เพื่อพิมพ์</a>
+    $('#app').innerHTML = head + `<a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(po.pdf)}" target="_blank" rel="noopener" data-file>เปิด PDF เพื่อพิมพ์</a>
       <div class="card"><b>ของมาส่งแล้ว: จำนวนที่ได้รับ</b>${qtyInputs()}</div><div id="rb"></div><div id="msg"></div>
       <button class="btn danger" id="cancel">ยกเลิกรายการ</button>` + back;
     $('#rb').appendChild(photoBox('แนบรูปใบเสร็จ (ไม่บังคับ)', p => receipt = p));
@@ -805,7 +827,7 @@ function drawPo(po) {
   } else {
     $('#app').innerHTML = (po.status === 'ปิดยอดแล้ว' ? cashStepsHtml(po, 4) : '') + head
       + (po.status === 'ปิดยอดแล้ว' ? `<div class="card"><b>ข้อมูลสำหรับลอกลงใบปิดยอด</b><div class="copy">${esc(po.copyClose)}</div><button class="btn ghost" data-copy="close">คัดลอกข้อความ</button></div>` : '')
-      + (po.pdf ? `<a href="${esc(po.pdf)}" target="_blank" rel="noopener">เปิด PDF</a>` : '') + (po.receipt ? ` <a href="${esc(po.receipt)}" target="_blank" rel="noopener">ดูรูปใบเสร็จ</a>` : '') + back;
+      + (po.pdf ? `<a href="${esc(po.pdf)}" target="_blank" rel="noopener" data-file>เปิด PDF</a>` : '') + (po.receipt ? ` <a href="${esc(po.receipt)}" target="_blank" rel="noopener" data-file>ดูรูปใบเสร็จ</a>` : '') + back;
   }
   bindCopy(po);
   const c = $('#cancel'); if (c) c.onclick = () => busy(c, async () => { if (!confirm('ยกเลิกรายการ ' + po.id + '?')) return; try { await api('cancelPurchase', { id: po.id }); toast('ยกเลิกแล้ว'); S.q = null; renderPoList(); } catch (err) { toast(err.message); } });
