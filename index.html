@@ -759,7 +759,7 @@ async function renderPoList() {
 function renderPoForm(preIds) {
   setHead('สร้างรายการสั่งซื้อ', '');
   const lines = (preIds || []).filter(Boolean).map(x => typeof x === 'object' ? { itemId: x.itemId, qty: x.qty || '', unitPrice: itemById(x.itemId).lastPrice || '' } : { itemId: x, qty: '', unitPrice: itemById(x).lastPrice || '' });
-  let pay = lines.length && itemById(lines[0].itemId).pay === 'เงินสด' ? 'เงินสด' : 'โอน', bookbank = null;
+  let pay = lines.length && itemById(lines[0].itemId).pay === 'เงินสด' ? 'เงินสด' : 'โอน', bookbank = null, tmode = 'bank';
   // ยอดสรุปในฟอร์ม: คำนวณแบบเดียวกับระบบ (VAT 7% · หัก ณ ที่จ่าย 3% จากยอดก่อน VAT)
   const drawSum = () => {
     const box = $('#sum'); if (!box) return;
@@ -789,11 +789,22 @@ function renderPoForm(preIds) {
       <label class="f">เรื่อง<input class="in" id="subject" placeholder="เช่น ค่าน้ำดื่มพนักงาน สนญ."></label>
       <label class="f">ภาษีมูลค่าเพิ่ม<select class="in" id="vat"><option value="none">ไม่มี VAT</option><option value="add">บวก VAT 7%</option><option value="incl">ราคารวม VAT แล้ว</option></select></label>
       <label class="f">หัก ณ ที่จ่าย<select class="in" id="wht"><option value="none">ไม่หัก</option><option value="3">หัก ณ ที่จ่าย 3% (จากยอดก่อน VAT)</option></select></label>
-      ${pay === 'โอน' ? `<label class="f">บัญชีรับโอน<input class="in" id="bank" placeholder="ธนาคาร ชื่อบัญชี เลขที่บัญชี"></label><div id="bb"></div>
+      ${pay === 'โอน' ? `<div class="f"><b style="font-size:15px">วิธีโอน</b><div class="seg" id="tm"><button type="button" data-tm="bank" class="${tmode === 'bank' ? 'on' : ''}">บัญชีธนาคาร</button><button type="button" data-tm="qr" class="${tmode === 'qr' ? 'on' : ''}">QR code / รูปแนบ</button></div></div>
+      ${tmode === 'bank' ? `<label class="f">ธนาคาร<input class="in" id="bankName" placeholder="เช่น ไทยพาณิชย์"></label>
+      <label class="f">ชื่อบัญชี<input class="in" id="accName" placeholder="เช่น บริษัท ตัวอย่าง จำกัด"></label>
+      <label class="f">เลขที่บัญชี<input class="in" id="accNo" inputmode="numeric" placeholder="เช่น 123-4-56789-0"></label>` : ''}
+      <div id="bb"></div>
+      <label class="f">โอนวันที่<input class="in" type="date" id="payDate"></label>
       <label class="f">หัวใบ (มุมขวาบน)<input class="in" id="header" value="${esc(S.boot.voucherHeader)}"></label>` : ''}
       <label class="f">หมายเหตุ<input class="in" id="note" placeholder="เช่น ไม่สามารถหัก ณ ที่จ่ายได้"></label>
       <div class="card" id="sum"></div><div id="msg"></div>`;
-    if (pay === 'โอน') $('#bb').appendChild(photoBox('แนบรูปหน้าสมุดบัญชี / QR code ร้าน (ถ้ามี)', p => bookbank = p));
+    if (pay === 'โอน') {
+      const pb = photoBox(tmode === 'qr' ? 'แนบรูป QR code (บังคับ)' : 'แนบรูปหน้าสมุดบัญชีร้าน (ถ้ามี)', p => bookbank = p);
+      if (bookbank) pb.innerHTML = `<img src="data:${bookbank.mime};base64,${bookbank.data}" alt="รูปที่เลือก"><span class="small muted">แตะเพื่อเปลี่ยนรูป</span>`;
+      $('#bb').appendChild(pb);
+      $('#app').querySelectorAll('[data-tm]').forEach(b => b.onclick = () => { keep(); tmode = b.dataset.tm; draw(); });
+      if (!S.form.payDate) S.form.payDate = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+    }
     $('#app').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { keep(); pay = b.dataset.p; draw(); });
     $('#app').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { keep(); lines.splice(Number(b.dataset.del), 1); draw(); });
     $('#app').querySelectorAll('[data-k]').forEach(inp => inp.oninput = () => {
@@ -801,17 +812,17 @@ function renderPoForm(preIds) {
       drawSum();
     });
     $('#addLine').onchange = e => { if (!e.target.value) return; keep(); const it = itemById(e.target.value); lines.push({ itemId: it.id, qty: '', unitPrice: it.lastPrice || '' }); draw(); };
-    ['payee', 'subject', 'vat', 'wht', 'bank', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el && S.form[k] != null) el.value = S.form[k]; });
+    ['payee', 'subject', 'vat', 'wht', 'bankName', 'accName', 'accNo', 'payDate', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el && S.form[k] != null) el.value = S.form[k]; });
     drawSum();
     ['vat', 'wht'].forEach(k => $('#' + k).onchange = drawSum);
   };
-  const keep = () => ['payee', 'subject', 'vat', 'wht', 'bank', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el) S.form[k] = el.value; });
+  const keep = () => ['payee', 'subject', 'vat', 'wht', 'bankName', 'accName', 'accNo', 'payDate', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el) S.form[k] = el.value; });
   S.form = {}; draw();
   setFoot('<button class="btn main" id="mk">สร้างรายการ</button>');
   $('#mk').onclick = e => busy(e.target, async () => {
     keep();
     try {
-      const po = await api('createPurchase', Object.assign({}, S.form, { pay, lines, bookbank }));
+      const po = await api('createPurchase', Object.assign({}, S.form, { pay, lines, bookbank, transferMode: tmode }));
       showPoResult(po);
     } catch (err) { showErr($('#msg'), err); }
   });
@@ -854,6 +865,7 @@ function drawPo(po) {
     <div class="muted">${esc(po.createdShort)} · จ่ายให้ ${esc(po.payee)} · โดย ${esc(po.pname)}</div>
     <div>${po.lines.map(l => esc(l.name) + ' × ' + l.qty + ' ' + esc(l.unit) + ' = ' + money(l.amount)).join('<br>')}</div>
     ${po.vat ? `<div class="muted small">${esc(po.vatMode)} ${money(po.vat)} บาท</div>` : ''}
+    ${po.bank ? `<div class="muted small">โอน: ${esc(po.bank)}${po.payDate ? ' · โอนวันที่ ' + esc(po.payDate) : ''}</div>` : ''}
     <div class="between"><span>ยอดรวม</span><b>${money(po.total)} บาท</b></div>
     ${po.wht ? `<div class="muted small">หัก ณ ที่จ่าย 3% −${money(po.wht)} บาท</div><div class="between"><span>ยอดชำระสุทธิ</span><b>${money(po.net)} บาท</b></div>` : ''}</div>`;
   const qtyInputs = () => po.lines.map(l => `<label class="between" style="font-size:15px">${esc(l.name)} (${esc(l.unit)})<input class="in" type="number" inputmode="decimal" style="width:100px;text-align:center" data-q="${esc(l.itemId)}" value="${l.qty}"></label>`).join('');
