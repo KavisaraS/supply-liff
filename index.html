@@ -131,12 +131,57 @@ document.addEventListener('click', async e => {
       const s = openSheet(`<img src="${url}" alt="${esc(f.name)}" style="width:100%;border-radius:10px"><a class="btn ghost" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${url}" download="${esc(f.name)}">บันทึกรูป</a><button class="btn ghost" id="cc">ปิด</button>`);
       $('#cc', s.el).onclick = s.close;
     } else {
-      const s = openSheet(`<b>${esc(f.name)}</b><div class="muted">กดเปิดแล้วใช้ปุ่มแชร์หรือพิมพ์ของเครื่อง เพื่อสั่งพิมพ์หรือส่งไปเครื่องพิมพ์</div><a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${url}" target="_blank" download="${esc(f.name)}">เปิด PDF</a><button class="btn ghost" id="cc">ปิด</button>`);
-      $('#cc', s.el).onclick = s.close;
+      await showPdf(u8, f.name, url);
     }
   } catch (err) { toast(err.message || String(err)); }
   finally { a.textContent = t; delete a.dataset.busy; }
 });
+/** แสดง PDF ในแอป (LINE บน iPhone เปิดลิงก์ blob ไม่ได้) + ปุ่มแชร์/พิมพ์/บันทึก ผ่านแผ่นแชร์ของเครื่อง */
+const PDFJS_SRC = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';
+const PDFJS_WORKER = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((ok, no) => {
+    const sc = document.createElement('script'); sc.src = PDFJS_SRC;
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; ok(window.pdfjsLib); };
+    sc.onerror = () => no(new Error('โหลดตัวเปิด PDF ไม่ได้ ลองใหม่อีกครั้ง'));
+    document.head.appendChild(sc);
+  });
+}
+async function showPdf(u8, name, blobUrl) {
+  const file = typeof File === 'function' ? new File([u8], name, { type: 'application/pdf' }) : null;
+  const canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+  const ov = document.createElement('div'); ov.id = 'pdfv';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:60;background:#3a3c52;display:flex;flex-direction:column';
+  ov.innerHTML = `<div style="display:flex;gap:8px;align-items:center;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top));background:var(--indigo);color:#fff">
+      <b style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px">${esc(name)}</b>
+      <button class="btn" id="pvx" style="width:auto;min-height:38px;padding:0 16px;background:#fff;color:var(--indigo);border:0">ปิด</button></div>
+    <div id="pvp" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px;display:flex;flex-direction:column;gap:10px;align-items:center"><div style="color:#fff;padding:30px">กำลังแสดง PDF…</div></div>
+    <div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom));background:#fff">
+      ${canShare ? '<button class="btn main" id="pvs">แชร์ / พิมพ์ / บันทึก PDF</button>' : `<a class="btn main" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${blobUrl}" download="${esc(name)}">บันทึก PDF</a>`}
+      <div class="muted small" style="text-align:center">${canShare ? 'เลือก "พิมพ์" หรือ "บันทึกลงไฟล์" จากเมนูแชร์ของเครื่อง' : 'กดค้างที่ภาพใบเพื่อบันทึกหรือแชร์ หรือใช้ไฟล์ PDF ที่ส่งเข้าอีเมล'}</div></div>`;
+  document.body.appendChild(ov);
+  $('#pvx', ov).onclick = () => ov.remove();
+  if (canShare) $('#pvs', ov).onclick = () => navigator.share({ files: [file], title: name }).catch(() => {});
+  const box = $('#pvp', ov);
+  try {
+    const lib = await loadPdfJs();
+    const doc = await lib.getDocument({ data: u8.slice() }).promise;
+    box.innerHTML = '';
+    const w = Math.min(box.clientWidth - 20, 820), dpr = Math.min(window.devicePixelRatio || 1, 3);
+    for (let n = 1; n <= doc.numPages; n++) {
+      const pg = await doc.getPage(n), v0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: (w * dpr) / v0.width });
+      const cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height;
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      // แสดงเป็นรูป เพื่อให้กดค้างแล้วบันทึก/แชร์ได้ในเครื่องที่ไม่มีแผ่นแชร์ไฟล์
+      const img = new Image(); img.src = cv.toDataURL('image/jpeg', 0.92); img.alt = name + ' หน้า ' + n;
+      img.style.cssText = `width:${w}px;height:auto;background:#fff;border-radius:4px;box-shadow:0 2px 10px rgba(0,0,0,.3)`;
+      box.appendChild(img);
+    }
+  } catch (err) {
+    box.innerHTML = `<div style="color:#fff;padding:30px;text-align:center">แสดงตัวอย่างไม่ได้ (${esc(err.message || err)})<br>ใช้ปุ่มด้านล่าง หรือเปิดไฟล์จากอีเมล</div>`;
+  }
+}
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
 function showErr(el, e) { el.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 function setHead(t, sub) { $('#title').textContent = t; $('#subtitle').textContent = sub || ''; }
