@@ -201,8 +201,9 @@ function copyText(t) {
 }
 
 /** ย่อรูปก่อนส่ง (ยาวสุด 1280px) */
-function pickPhoto(box, onPick) {
-  const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*'; input.setAttribute('capture', 'environment');
+function pickPhoto(box, onPick, camera) {
+  const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+  if (camera) input.setAttribute('capture', 'environment'); // ถ่ายใหม่เท่านั้น (รูปส่งมอบของ) · ที่อื่นเลือกจากคลังรูปได้
   input.onchange = () => {
     const f = input.files[0]; if (!f) return;
     const img = new Image(), url = URL.createObjectURL(f);
@@ -219,10 +220,10 @@ function pickPhoto(box, onPick) {
   };
   input.click();
 }
-function photoBox(label, onPick) {
+function photoBox(label, onPick, camera) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'photo';
   b.innerHTML = `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>${esc(label)}`;
-  b.onclick = () => pickPhoto(b, onPick);
+  b.onclick = () => pickPhoto(b, onPick, camera);
   return b;
 }
 
@@ -456,7 +457,7 @@ async function renderPrepare(id, openReject) {
       ${r.note ? `<div class="muted">หมายเหตุผู้เบิก: ${esc(r.note)}</div>` : ''}
       <div class="card"><b>รูปส่งมอบ${needPhoto ? ' (บังคับ)' : ' (ไม่บังคับ)'}</b><div id="pbox"></div></div>
       <div id="msg"></div>`;
-    $('#pbox').appendChild(photoBox('ถ่ายรูป', p => photo = p));
+    $('#pbox').appendChild(photoBox('ถ่ายรูป', p => photo = p, true));
     setFoot(`<div style="display:flex;flex-direction:column;gap:6px;max-width:528px;margin:0 auto"><button class="btn main" id="issue">จัดของแล้ว และตัดสต็อก</button><button class="btn danger" id="rej">ไม่อนุมัติ</button></div>`);
     $('#issue').onclick = e => busy(e.target, async () => {
       const qty = {}; $('#app').querySelectorAll('[data-q]').forEach(i => qty[i.dataset.q] = Number(i.value || 0));
@@ -749,7 +750,7 @@ async function renderPoList() {
     setHead('สั่งซื้อ', open.length + ' รายการยังไม่ปิด');
     $('#app').innerHTML = spSeg('po') + (list.length ? list.map(p => `<button class="card" data-id="${esc(p.id)}" style="border:0;text-align:left;cursor:pointer">
       <div class="between"><b>${esc(p.id)} · ${esc(p.pay)}</b>${statusPill(p.status)}</div>
-      <div class="muted">${esc(p.createdShort)} · ${esc(p.payee)} · ${money(p.total)} บาท</div><div>${esc(p.summary)}</div></button>`).join('')
+      <div class="muted">${esc(p.createdShort)} · ${esc(p.payee)} · ${money(p.wht ? p.net : p.total)} บาท</div><div>${esc(p.summary)}</div></button>`).join('')
       : '<div class="muted">ยังไม่มีรายการสั่งซื้อ</div>');
     $('#app').querySelectorAll('[data-id]').forEach(b => b.onclick = () => renderPoDetail(b.dataset.id)); bindSpSeg();
   } catch (e) { showErr($('#app'), e); }
@@ -759,6 +760,20 @@ function renderPoForm(preIds) {
   setHead('สร้างรายการสั่งซื้อ', '');
   const lines = (preIds || []).filter(Boolean).map(x => typeof x === 'object' ? { itemId: x.itemId, qty: x.qty || '', unitPrice: itemById(x.itemId).lastPrice || '' } : { itemId: x, qty: '', unitPrice: itemById(x).lastPrice || '' });
   let pay = lines.length && itemById(lines[0].itemId).pay === 'เงินสด' ? 'เงินสด' : 'โอน', bookbank = null;
+  // ยอดสรุปในฟอร์ม: คำนวณแบบเดียวกับระบบ (VAT 7% · หัก ณ ที่จ่าย 3% จากยอดก่อน VAT)
+  const drawSum = () => {
+    const box = $('#sum'); if (!box) return;
+    const r2 = n => Math.round(n * 100) / 100;
+    const sum = r2(lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitPrice || 0), 0));
+    const vm = ($('#vat') || {}).value, wm = ($('#wht') || {}).value;
+    const vat = vm === 'add' ? r2(sum * 0.07) : vm === 'incl' ? r2(sum * 7 / 107) : 0;
+    const total = vm === 'add' ? r2(sum + vat) : sum, wht = wm === '3' ? r2((total - vat) * 0.03) : 0, net = r2(total - wht);
+    const row = (a, b, strong) => `<div class="between"><span${strong ? '' : ' class="muted"'}>${a}</span>${strong ? `<b>${b}</b>` : `<span>${b}</span>`}</div>`;
+    box.innerHTML = row('ยอดรายการ', money(sum) + ' บาท', !vat && !wht)
+      + (vat ? row(vm === 'incl' ? 'ภาษีมูลค่าเพิ่ม 7% (รวมในราคาแล้ว)' : 'ภาษีมูลค่าเพิ่ม 7%', money(vat) + ' บาท') : '')
+      + (vat ? row('ยอดรวม', money(total) + ' บาท', !wht) : '')
+      + (wht ? row('หัก ณ ที่จ่าย 3% (จาก ' + money(total - vat) + ')', '−' + money(wht) + ' บาท') + row('ยอดชำระสุทธิ', money(net) + ' บาท', true) : '');
+  };
   const draw = () => {
     const total = lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitPrice || 0), 0);
     $('#app').innerHTML = `
@@ -773,21 +788,24 @@ function renderPoForm(preIds) {
       <label class="f">จ่ายให้<input class="in" id="payee" placeholder="${pay === 'โอน' ? 'ชื่อร้าน / บริษัท' : 'ชื่อคนรถ'}"></label>
       <label class="f">เรื่อง<input class="in" id="subject" placeholder="เช่น ค่าน้ำดื่มพนักงาน สนญ."></label>
       <label class="f">ภาษีมูลค่าเพิ่ม<select class="in" id="vat"><option value="none">ไม่มี VAT</option><option value="add">บวก VAT 7%</option><option value="incl">ราคารวม VAT แล้ว</option></select></label>
+      <label class="f">หัก ณ ที่จ่าย<select class="in" id="wht"><option value="none">ไม่หัก</option><option value="3">หัก ณ ที่จ่าย 3% (จากยอดก่อน VAT)</option></select></label>
       ${pay === 'โอน' ? `<label class="f">บัญชีรับโอน<input class="in" id="bank" placeholder="ธนาคาร ชื่อบัญชี เลขที่บัญชี"></label><div id="bb"></div>
       <label class="f">หัวใบ (มุมขวาบน)<input class="in" id="header" value="${esc(S.boot.voucherHeader)}"></label>` : ''}
       <label class="f">หมายเหตุ<input class="in" id="note" placeholder="เช่น ไม่สามารถหัก ณ ที่จ่ายได้"></label>
-      <div class="card"><div class="between"><span>ยอดรายการ</span><b id="sum">${money(total)} บาท</b></div></div><div id="msg"></div>`;
-    if (pay === 'โอน') $('#bb').appendChild(photoBox('แนบรูปหน้าสมุดบัญชีร้าน (ถ้ามี)', p => bookbank = p));
+      <div class="card" id="sum"></div><div id="msg"></div>`;
+    if (pay === 'โอน') $('#bb').appendChild(photoBox('แนบรูปหน้าสมุดบัญชี / QR code ร้าน (ถ้ามี)', p => bookbank = p));
     $('#app').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { keep(); pay = b.dataset.p; draw(); });
     $('#app').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { keep(); lines.splice(Number(b.dataset.del), 1); draw(); });
     $('#app').querySelectorAll('[data-k]').forEach(inp => inp.oninput = () => {
       lines[inp.dataset.i][inp.dataset.k] = inp.value;
-      $('#sum').textContent = money(lines.reduce((s, l) => s + Number(l.qty || 0) * Number(l.unitPrice || 0), 0)) + ' บาท';
+      drawSum();
     });
     $('#addLine').onchange = e => { if (!e.target.value) return; keep(); const it = itemById(e.target.value); lines.push({ itemId: it.id, qty: '', unitPrice: it.lastPrice || '' }); draw(); };
-    ['payee', 'subject', 'vat', 'bank', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el && S.form[k] != null) el.value = S.form[k]; });
+    ['payee', 'subject', 'vat', 'wht', 'bank', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el && S.form[k] != null) el.value = S.form[k]; });
+    drawSum();
+    ['vat', 'wht'].forEach(k => $('#' + k).onchange = drawSum);
   };
-  const keep = () => ['payee', 'subject', 'vat', 'bank', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el) S.form[k] = el.value; });
+  const keep = () => ['payee', 'subject', 'vat', 'wht', 'bank', 'header', 'note'].forEach(k => { const el = $('#' + k); if (el) S.form[k] = el.value; });
   S.form = {}; draw();
   setFoot('<button class="btn main" id="mk">สร้างรายการ</button>');
   $('#mk').onclick = e => busy(e.target, async () => {
@@ -800,7 +818,7 @@ function renderPoForm(preIds) {
 }
 
 function showPoResult(po) {
-  setHead(po.id, po.pay + ' · ' + money(po.total) + ' บาท'); setFoot('');
+  setHead(po.id, po.pay + ' · ' + money(po.wht ? po.net : po.total) + ' บาท' + (po.wht ? ' (สุทธิ)' : '')); setFoot('');
   $('#app').innerHTML = po.pay === 'โอน'
     ? `<div class="okbox">สร้างใบประกอบสำคัญจ่ายแล้ว</div><a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(po.pdf)}" target="_blank" rel="noopener" data-file>เปิด PDF เพื่อพิมพ์</a>
        <div class="muted">ส่ง PDF เข้าอีเมลของคุณแล้ว (สำเนาถึงฝ่ายจัดการ) · พิมพ์ เซ็น แล้วนำส่งบัญชี · เมื่อของมาส่งให้กด "รับของแล้ว"</div>
@@ -831,12 +849,13 @@ async function renderPoDetail(id) {
 }
 
 function drawPo(po) {
-  setHead(po.id, po.pay + ' · ' + money(po.total) + ' บาท'); setFoot('');
+  setHead(po.id, po.pay + ' · ' + money(po.wht ? po.net : po.total) + ' บาท' + (po.wht ? ' (สุทธิ)' : '')); setFoot('');
   const head = `<div class="card"><div class="between"><b>${esc(po.subject)}</b>${statusPill(po.status)}</div>
     <div class="muted">${esc(po.createdShort)} · จ่ายให้ ${esc(po.payee)} · โดย ${esc(po.pname)}</div>
     <div>${po.lines.map(l => esc(l.name) + ' × ' + l.qty + ' ' + esc(l.unit) + ' = ' + money(l.amount)).join('<br>')}</div>
     ${po.vat ? `<div class="muted small">${esc(po.vatMode)} ${money(po.vat)} บาท</div>` : ''}
-    <div class="between"><span>ยอดรวม</span><b>${money(po.total)} บาท</b></div></div>`;
+    <div class="between"><span>ยอดรวม</span><b>${money(po.total)} บาท</b></div>
+    ${po.wht ? `<div class="muted small">หัก ณ ที่จ่าย 3% −${money(po.wht)} บาท</div><div class="between"><span>ยอดชำระสุทธิ</span><b>${money(po.net)} บาท</b></div>` : ''}</div>`;
   const qtyInputs = () => po.lines.map(l => `<label class="between" style="font-size:15px">${esc(l.name)} (${esc(l.unit)})<input class="in" type="number" inputmode="decimal" style="width:100px;text-align:center" data-q="${esc(l.itemId)}" value="${l.qty}"></label>`).join('');
   const getQty = () => { const q = {}; $('#app').querySelectorAll('[data-q]').forEach(i => q[i.dataset.q] = Number(i.value || 0)); return q; };
   const back = '<button class="btn ghost" id="back">กลับหน้าสั่งซื้อ</button>';
@@ -853,7 +872,7 @@ function drawPo(po) {
       <div class="card"><b>ของที่ได้รับ</b>${qtyInputs()}</div>
       <div class="card"><div class="between"><span>เงินทอนคืนบัญชี</span><b id="chg">-</b></div></div>
       <div id="rb"></div><div id="msg"></div>` + back;
-    $('#rb').appendChild(photoBox('ถ่ายรูปใบเสร็จ (บังคับ)', p => receipt = p));
+    $('#rb').appendChild(photoBox('แนบรูปใบเสร็จ (บังคับ)', p => receipt = p));
     $('#act2').oninput = e => $('#chg').textContent = e.target.value ? money(po.cashOut - Number(e.target.value)) + ' บาท' : '-';
     setFoot('<button class="btn main" id="act">ปิดยอดแล้ว รับของเข้าสต็อก</button>');
     $('#act').onclick = e => busy(e.target, async () => {
