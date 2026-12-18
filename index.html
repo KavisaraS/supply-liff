@@ -243,11 +243,11 @@ function openSheet(html) {
 
 const statusPill = s => {
   const cls = { 'รอจัดของ': 'p-wait', 'จัดของแล้ว': 'p-done', 'รับของแล้ว': 'p-ok', 'ปิดอัตโนมัติ': 'p-off', 'ไม่อนุมัติ': 'p-bad', 'ยกเลิก': 'p-off',
-    'รอเบิกเงิน': 'p-wait', 'รับเงินแล้ว': 'p-wait', 'ส่งบัญชีแล้ว': 'p-done', 'รับบางส่วน': 'p-wait', 'ปิดยอดแล้ว': 'p-ok' }[s] || 'p-off';
+    'รอเบิกเงิน': 'p-wait', 'รับเงินแล้ว': 'p-wait', 'ส่งบัญชีแล้ว': 'p-done', 'รับบางส่วน': 'p-wait', 'รอรับของ': 'p-done', 'ปิดยอดแล้ว': 'p-ok' }[s] || 'p-off';
   return `<span class="pill ${cls}">${esc(s)}</span>`;
 };
 /** ของใกล้หมดในหมวดที่ฉันดูแล (ถ้าไม่ได้ดูแลหมวดไหน เช่น แอดมิน ใช้ทุกหมวด) */
-const myLow = list => { const mine = S.boot.cats.filter(c => c.mine).map(c => c.id); return list.filter(i => i.low && (!mine.length || mine.includes(i.cat))).map(i => i.id); };
+const myLow = list => { const mine = S.boot.cats.filter(c => c.mine).map(c => c.id); return list.filter(i => i.low && i.source !== 'เบิกส่วนกลาง' && (!mine.length || mine.includes(i.cat))).map(i => i.id); };
 const itemById = id => S.boot.items.find(i => i.id === id) || {};
 const catName = id => (S.boot.cats.find(c => c.id === id) || {}).name || id;
 
@@ -274,7 +274,7 @@ function renderNav() {
   const mgr = S.boot.me.isManager, tabs = [['new', 'เบิกของ'], ['mine', 'ใบของฉัน']];
   if (mgr) tabs.push(['queue', 'จัดของ'], ['stock', 'สต็อก']);
   if (S.boot.me.canReport) tabs.push(['report', 'รายงาน']);
-  const nav = $('#nav'), cur = S.tab === 'po' ? 'stock' : S.tab; nav.hidden = false;
+  const nav = $('#nav'), cur = (S.tab === 'po' || S.tab === 'ra') ? 'stock' : S.tab; nav.hidden = false;
   nav.innerHTML = tabs.map(([k, l]) => `<button data-t="${k}" class="${cur === k ? 'on' : ''}" aria-label="${l}">${svg(k)}${l}${k === 'queue' && S.boot.pendingCount ? `<span class="badge">${S.boot.pendingCount}</span>` : ''}</button>`).join('');
   nav.querySelectorAll('button').forEach(b => b.onclick = () => { S.tab = b.dataset.t; S.q = new URLSearchParams(); route(); });
   layoutBottom();
@@ -287,7 +287,8 @@ function route() {
   if (mgr && t === 'queue') return S.q && S.q.get('id') ? renderPrepare(S.q.get('id'), S.q.get('reject')) : renderQueue();
   if (mgr && t === 'stock') return renderStock();
   if (S.boot.me.canReport && t === 'report') return renderReport();
-  if (mgr && t === 'po') return S.q && S.q.get('id') ? renderPoDetail(S.q.get('id')) : (S.q && S.q.get('item') ? renderPoForm([S.q.get('item')]) : renderPoList());
+  if (mgr && t === 'po') return S.q && S.q.get('id') ? renderPoDetail(S.q.get('id')) : (S.q && S.q.get('item') ? renderPoForm([S.q.get('item')]) : (S.q && S.q.get('low') ? renderPoForm(myLow(S.boot.items)) : renderPoList()));
+  if (mgr && t === 'ra') return S.q && S.q.get('id') ? renderRaDetail(S.q.get('id')) : (S.q && S.q.get('new') ? renderRaForm() : renderRaList());
   S.tab = 'new'; renderNew();
 }
 
@@ -498,13 +499,24 @@ async function renderQueue() {
     const list = await api('mgrQueue');
     S.boot.pendingCount = list.length; renderNav();
     setHead('รอจัดของ', list.length + ' ใบ');
-    $('#app').innerHTML = list.length ? list.map(r => `<button class="card" style="border:0;text-align:left;cursor:pointer" data-id="${esc(r.id)}">
+    $('#app').innerHTML = (list.length > 1 ? '<button class="btn indigo" id="sumBtn">สรุปของที่ต้องเตรียม (' + list.length + ' ใบ)</button>' : '') + (list.length ? list.map(r => `<button class="card" style="border:0;text-align:left;cursor:pointer" data-id="${esc(r.id)}">
       <div class="between"><b>${esc(r.id)} · ${esc(r.branch)}</b><span class="pill ${r.mine ? 'p-wait' : 'p-off'}">${esc(catName(r.cat))}</span></div>
       <div class="muted">${esc(r.pname)}${r.forWhom ? ' (แทน ' + esc(r.forWhom) + ')' : ''}${r.byName ? ' · ' + esc(r.byName) + 'กดเบิกแทน' : ''} · ${esc(r.createdShort)}</div>
       <div>${r.lines.map(l => esc(l.name) + ' × ' + qtyText(l.qty, l.unit, l.packs)).join(', ')}${r.other ? (r.lines.length ? ', ' : '') + 'อื่นๆ: ' + esc(r.other) : ''}</div>${r.note ? `<div class="muted small">${esc(r.note)}</div>` : ''}</button>`).join('')
-      : '<div class="okbox">ไม่มีใบรอจัดของ</div>';
+      : '<div class="okbox">ไม่มีใบรอจัดของ</div>');
     $('#app').querySelectorAll('[data-id]').forEach(b => b.onclick = () => renderPrepare(b.dataset.id));
+    if ($('#sumBtn')) $('#sumBtn').onclick = e => busy(e.target, async () => { try { prepSummary(await api('dailySummary')); } catch (err) { toast(err.message); } });
   } catch (e) { showErr($('#app'), e); }
+}
+
+/** สรุปของที่ต้องเตรียม: รวมทุกใบที่รอจัดของ */
+function prepSummary(d) {
+  const s = openSheet(`<b>สรุปของที่ต้องเตรียม · ${d.pending.length} ใบ</b>
+    <div class="card" style="gap:4px">${d.totals.map(t => `<div class="between"><span>${esc(t.name)}${t.short ? ' <span class="small" style="color:var(--red)">(ไม่พอ เหลือ ' + t.onHand + ')</span>' : ''}</span><b>${t.other ? '' : (t.packs ? t.packs + ' แพ็ค (' + t.qty + ' ' + esc(t.unit) + ')' : t.qty + ' ' + esc(t.unit))}</b></div>`).join('')}</div>
+    <div class="muted small">ส่งที่: ${d.branches.map(b => esc(b.branch) + ' ' + b.count + ' ใบ').join(' · ')}</div>
+    ${d.pending.filter(r => /^วางที่:/.test(r.note || '')).map(r => `<div class="muted small">${esc(r.branch)} ${esc(String(r.note).split(' · ')[0])}</div>`).join('')}
+    <button class="btn ghost" id="cc">ปิด</button>`);
+  $('#cc', s.el).onclick = s.close;
 }
 
 async function renderPrepare(id, openReject) {
@@ -750,7 +762,9 @@ async function renderStock() {
       $('#slist').querySelectorAll('[data-id]').forEach(b => b.onclick = () => adjustSheet(list.find(i => i.id === b.dataset.id)));
     };
     $('#search').oninput = draw; draw(); bindSpSeg();
-    setFoot(`<div style="display:flex;flex-direction:column;gap:6px;max-width:528px;margin:0 auto"><button class="btn main" id="buyLow">สั่งซื้อของใกล้หมด</button><button class="btn ghost" id="addItem">เพิ่มสินค้าใหม่</button></div>`);
+    const lowC = list.filter(i => i.low && i.source === 'เบิกส่วนกลาง').length, lowB = myLow(list).length;
+    setFoot(`<div style="display:flex;flex-direction:column;gap:6px;max-width:528px;margin:0 auto"><div style="display:flex;gap:6px"><button class="btn main" id="raLow" style="flex:1">ขอเบิกส่วนกลาง${lowC ? ' (' + lowC + ')' : ''}</button><button class="btn indigo" id="buyLow" style="flex:1">สั่งซื้อ${lowB ? ' (' + lowB + ')' : ''}</button></div><button class="btn ghost" id="addItem">เพิ่มสินค้าใหม่</button></div>`);
+    $('#raLow').onclick = () => { S.tab = 'ra'; renderNav(); renderRaForm(); };
     $('#buyLow').onclick = () => { S.tab = 'po'; renderNav(); renderPoForm(myLow(list)); };
     $('#addItem').onclick = addItemSheet;
   } catch (e) { showErr($('#app'), e); }
@@ -805,8 +819,116 @@ function addItemSheet() {
 }
 
 /** สลับ สต็อก / สั่งซื้อ ภายในเมนูสต็อก */
-const spSeg = on => `<div class="seg" id="spSeg"><button data-sp="stock" class="${on === 'stock' ? 'on' : ''}">สต็อก</button><button data-sp="po" class="${on === 'po' ? 'on' : ''}">สั่งซื้อ</button></div>`;
+const spSeg = on => `<div class="seg" id="spSeg"><button data-sp="stock" class="${on === 'stock' ? 'on' : ''}">สต็อก</button><button data-sp="ra" class="${on === 'ra' ? 'on' : ''}">เบิกส่วนกลาง</button><button data-sp="po" class="${on === 'po' ? 'on' : ''}">สั่งซื้อ</button></div>`;
 function bindSpSeg() { document.querySelectorAll('#spSeg [data-sp]').forEach(b => b.onclick = () => { S.tab = b.dataset.sp; S.q = new URLSearchParams(); route(); }); }
+
+// ===================================================== ผู้ดูแล: เบิกส่วนกลาง (ขอของจากแอป เข้าสต๊อกฝ่ายสร้างรายได้)
+async function renderRaList() {
+  setHead('เบิกส่วนกลาง', ''); loading();
+  setFoot('<button class="btn main" id="newRa">ขอเบิกส่วนกลาง</button>');
+  $('#newRa').onclick = () => renderRaForm();
+  try {
+    const list = await api('centralList'); S.ras = list;
+    const open = list.filter(r => r.status === 'รอรับของ' || r.status === 'รับบางส่วน');
+    setHead('เบิกส่วนกลาง', open.length ? open.length + ' ใบรอรับของ' : 'ไม่มีใบค้างรับ');
+    $('#app').innerHTML = spSeg('ra') + (list.length ? list.map(r => `<button class="card" data-id="${esc(r.id)}" style="border:0;text-align:left;cursor:pointer">
+      <div class="between"><b>${esc(r.id)}</b>${statusPill(r.status)}</div>
+      <div class="muted">${esc(r.createdShort)} · โดย ${esc(r.pname)}</div><div>${esc(r.summary)}</div></button>`).join('')
+      : '<div class="muted">ยังไม่มีใบเบิกส่วนกลาง</div>');
+    $('#app').querySelectorAll('[data-id]').forEach(b => b.onclick = () => renderRaDetail(b.dataset.id)); bindSpSeg();
+  } catch (e) { showErr($('#app'), e); }
+}
+
+/** ขอเบิกส่วนกลาง: ของใกล้หมดติ๊กไว้ให้ จำนวนแนะนำ = ขั้นต่ำ · แก้จำนวน/เลือกรายการอื่นได้ */
+async function renderRaForm() {
+  setHead('ขอเบิกส่วนกลาง', ''); setFoot(''); loading();
+  try {
+    const list = await api('centralSuggest'), pick = {};
+    list.forEach(i => { if (i.low && i.suggest > 0) pick[i.id] = i.suggest; });
+    const row = i => `<div class="card" style="flex-direction:row;align-items:center;gap:10px;padding:10px 12px">
+        <input type="checkbox" data-pick="${esc(i.id)}" ${pick[i.id] ? 'checked' : ''} style="width:24px;height:24px;flex:none" aria-label="เลือก ${esc(i.name)}">
+        <div class="grow"><div style="font-weight:500">${esc(i.name)}</div>
+          <div class="muted small">เหลือ ${i.onHand} · ขั้นต่ำ ${i.min || '-'} ${esc(i.unit)}${i.packSize ? ' · แพ็คละ ' + i.packSize : ''}${i.waiting ? ` · <span style="color:var(--red)">ขอไปแล้ว รอรับ ${i.waiting}</span>` : ''}</div></div>
+        <input class="in" type="number" inputmode="numeric" min="0" style="width:76px;text-align:center" data-rq="${esc(i.id)}" value="${pick[i.id] || ''}" placeholder="${i.suggest || ''}" aria-label="จำนวน ${esc(i.name)}"></div>`;
+    $('#app').innerHTML = `${spSeg('ra')}<div class="muted small">ของใกล้หมดติ๊กไว้ให้ จำนวนแนะนำ = ขั้นต่ำ (ใช้ 1 เดือน) แก้จำนวนได้ ติ๊กรายการอื่นเพิ่มได้</div>
+      <input class="in" id="rq" placeholder="ค้นหารายการอื่น" aria-label="ค้นหา">
+      <div id="rlist" style="display:flex;flex-direction:column;gap:8px"></div><div id="msg"></div>`;
+    const sync = () => { const n = Object.keys(pick).filter(k => pick[k] > 0).length; $('#mk').textContent = n ? `สร้างใบเบิก (${n} รายการ)` : 'เลือกของที่จะขอเบิก'; };
+    const draw = () => {
+      const k = $('#rq').value.trim(), f = list.filter(i => !k || i.name.includes(k));
+      const lows = f.filter(i => i.low), rest = f.filter(i => !i.low);
+      $('#rlist').innerHTML = (lows.length ? `<b>ใกล้หมด ${lows.length} รายการ</b>` + lows.map(row).join('') : (k ? '' : '<div class="okbox">ไม่มีของใกล้หมด</div>'))
+        + (rest.length ? `<b style="margin-top:6px">รายการอื่น</b>` + rest.map(row).join('') : '');
+      $('#rlist').querySelectorAll('[data-pick]').forEach(c => c.onchange = () => {
+        const it = list.find(i => i.id === c.dataset.pick), inp = $('#rlist').querySelector(`[data-rq="${c.dataset.pick}"]`);
+        if (c.checked) { pick[it.id] = Number(inp.value) || it.suggest || it.packSize || 1; inp.value = pick[it.id]; } else { delete pick[it.id]; }
+        sync();
+      });
+      $('#rlist').querySelectorAll('[data-rq]').forEach(i => i.oninput = () => {
+        const v = Math.floor(Number(i.value) || 0), c = $('#rlist').querySelector(`[data-pick="${i.dataset.rq}"]`);
+        if (v > 0) { pick[i.dataset.rq] = v; c.checked = true; } else { delete pick[i.dataset.rq]; c.checked = false; } sync();
+      });
+    };
+    setFoot('<button class="btn main" id="mk">เลือกของที่จะขอเบิก</button>');
+    $('#rq').oninput = draw; draw(); sync(); bindSpSeg();
+    setHead('ขอเบิกส่วนกลาง', list.filter(i => i.low).length + ' รายการใกล้หมด');
+    $('#mk').onclick = e => busy(e.target, async () => {
+      const lines = Object.keys(pick).filter(k => pick[k] > 0).map(k => ({ itemId: k, qty: pick[k] }));
+      if (!lines.length) { showErr($('#msg'), new Error('ติ๊กของที่จะขอเบิกก่อน')); return; }
+      try { const ra = await api('createCentral', { lines }); S.ras = null; toast('สร้างใบ ' + ra.id + ' แล้ว'); drawRa(ra, true); }
+      catch (err) { showErr($('#msg'), err); }
+    });
+  } catch (e) { showErr($('#app'), e); }
+}
+
+async function renderRaDetail(id) {
+  setHead(id, ''); setFoot(''); loading();
+  try {
+    const ra = (S.ras && S.ras.find(r => r.id === id)) || (await api('centralList')).find(r => r.id === id);
+    if (!ra) throw new Error('ไม่พบใบ ' + id);
+    drawRa(ra);
+  } catch (e) { showErr($('#app'), e); }
+}
+
+function drawRa(ra, fresh) {
+  setHead(ra.id, 'เบิกส่วนกลาง · ' + ra.status); setFoot('');
+  const head = `<div class="card"><div class="between"><b>${esc(ra.createdShort)} · โดย ${esc(ra.pname)}</b>${statusPill(ra.status)}</div>
+    <div>${ra.lines.map(l => esc(l.name) + ' × ' + qtyText(l.qty, l.unit, l.packSize && l.qty % l.packSize === 0 ? l.qty / l.packSize : 0) + (l.received ? ` <span class="small ${l.received >= l.qty ? 'muted' : ''}" style="${l.received < l.qty ? 'color:var(--red)' : ''}">· ได้รับ ${l.received}/${l.qty}</span>` : (ra.status !== 'รอรับของ' ? ` <span class="small" style="color:var(--red)">· ได้รับ 0/${l.qty}</span>` : ''))).join('<br>')}</div>
+    ${ra.note ? `<div class="muted small">หมายเหตุ: ${esc(ra.note)}</div>` : ''}</div>`;
+  const pdfBtn = ra.pdf ? `<a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(ra.pdf)}" target="_blank" rel="noopener" data-file>เปิดใบเบิกเพื่อพิมพ์</a>` : '';
+  const back = '<button class="btn ghost" id="back">กลับหน้าเบิกส่วนกลาง</button>';
+  if (ra.status === 'รอรับของ' || ra.status === 'รับบางส่วน') {
+    const rows = ra.lines.map(l => { const got = Number(l.received || 0), left = Math.max(0, l.qty - got); return left <= 0
+      ? `<div class="between muted" style="font-size:15px;padding:6px 0"><span>${esc(l.name)}</span><span>ครบแล้ว ${got} ${esc(l.unit)}</span></div>`
+      : `<div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid #EEF">
+          <input type="checkbox" data-pick="${esc(l.itemId)}" style="width:24px;height:24px;flex:none" aria-label="ได้รับ ${esc(l.name)}">
+          <div class="grow"><div style="font-weight:500">${esc(l.name)}</div><div class="muted small">ขอ ${l.qty} · ได้รับแล้ว ${got} · ค้าง ${left} ${esc(l.unit)}</div></div>
+          <input class="in" type="number" inputmode="numeric" min="0" max="${left}" style="width:76px;text-align:center" data-rq="${esc(l.itemId)}" value="${left}" aria-label="จำนวนที่ได้รับ ${esc(l.name)}"></div>`; }).join('');
+    $('#app').innerHTML = (fresh ? `<div class="okbox">สร้างใบ ${esc(ra.id)} แล้ว ส่ง PDF เข้าอีเมลแล้ว พิมพ์ เซ็น แล้วนำไปเบิกของ</div>` : '') + head + pdfBtn + `
+      <div class="card"><div class="between"><b>ได้รับของแล้ว</b><button class="btn ghost" id="pickAll" type="button" style="width:auto;min-height:34px;padding:2px 12px;font-size:14px">เลือกทั้งหมด</button></div>
+        <div class="muted small">ติ๊กเฉพาะของที่ได้รับแล้ว แก้จำนวนถ้าได้ไม่ครบ ที่เหลือกดรับรอบหน้าได้</div>${rows}
+        <label style="display:flex;gap:10px;align-items:center;margin-top:8px"><input type="checkbox" id="closeRest" style="width:22px;height:22px"><span class="small">ของที่ค้างไม่ต้องรอแล้ว ปิดใบนี้</span></label></div>
+      <div id="msg"></div>${ra.status === 'รอรับของ' ? '<button class="btn danger" id="cancel">ยกเลิกใบ</button>' : ''}` + back;
+    setFoot('<button class="btn main" id="act">เลือกของที่ได้รับ</button>');
+    const sync = () => { const n = $('#app').querySelectorAll('[data-pick]:checked').length; $('#act').textContent = n ? `รับของที่เลือก (${n} รายการ) เข้าสต็อก` : ($('#closeRest').checked ? 'ปิดใบ' : 'เลือกของที่ได้รับ'); };
+    $('#app').querySelectorAll('[data-pick]').forEach(c => c.onchange = sync);
+    $('#app').querySelectorAll('[data-rq]').forEach(i => i.oninput = () => { $('#app').querySelector(`[data-pick="${i.dataset.rq}"]`).checked = Number(i.value) > 0; sync(); });
+    $('#closeRest').onchange = sync;
+    $('#pickAll').onclick = () => { $('#app').querySelectorAll('[data-pick]').forEach(c => c.checked = true); sync(); };
+    $('#act').onclick = e => busy(e.target, async () => {
+      const qty = {}; $('#app').querySelectorAll('[data-pick]:checked').forEach(c => qty[c.dataset.pick] = Number($('#app').querySelector(`[data-rq="${c.dataset.pick}"]`).value || 0));
+      const closeRest = $('#closeRest').checked;
+      if (!Object.keys(qty).length && !closeRest) { showErr($('#msg'), new Error('ติ๊กของที่ได้รับก่อน')); return; }
+      if (closeRest && !confirm('ปิดใบ ' + ra.id + ' ของที่ค้างจะไม่รอรับแล้ว?')) return;
+      try { const r = await api('receiveCentral', { id: ra.id, qty, closeRest }); S.ras = null; drawRa(r); toast(r.status === 'รับบางส่วน' ? 'รับเข้าสต็อกแล้ว ยังค้างบางรายการ' : 'รับครบ ปิดใบแล้ว'); }
+      catch (err) { showErr($('#msg'), err); }
+    });
+    const c = $('#cancel'); if (c) c.onclick = () => busy(c, async () => { if (!confirm('ยกเลิกใบ ' + ra.id + '?')) return; try { await api('cancelCentral', { id: ra.id }); S.ras = null; toast('ยกเลิกแล้ว'); renderRaList(); } catch (err) { toast(err.message); } });
+  } else {
+    $('#app').innerHTML = head + pdfBtn + back;
+  }
+  $('#back').onclick = () => { S.q = null; renderRaList(); };
+}
 
 // ===================================================== ผู้ดูแล: สั่งซื้อ
 async function renderPoList() {
