@@ -243,7 +243,7 @@ function openSheet(html) {
 
 const statusPill = s => {
   const cls = { 'รอจัดของ': 'p-wait', 'จัดของแล้ว': 'p-done', 'รับของแล้ว': 'p-ok', 'ปิดอัตโนมัติ': 'p-off', 'ไม่อนุมัติ': 'p-bad', 'ยกเลิก': 'p-off',
-    'รอเบิกเงิน': 'p-wait', 'รับเงินแล้ว': 'p-wait', 'ส่งบัญชีแล้ว': 'p-done', 'ปิดยอดแล้ว': 'p-ok' }[s] || 'p-off';
+    'รอเบิกเงิน': 'p-wait', 'รับเงินแล้ว': 'p-wait', 'ส่งบัญชีแล้ว': 'p-done', 'รับบางส่วน': 'p-wait', 'ปิดยอดแล้ว': 'p-ok' }[s] || 'p-off';
   return `<span class="pill ${cls}">${esc(s)}</span>`;
 };
 /** ของใกล้หมดในหมวดที่ฉันดูแล (ถ้าไม่ได้ดูแลหมวดไหน เช่น แอดมิน ใช้ทุกหมวด) */
@@ -841,7 +841,7 @@ async function renderPoList() {
   $('#newPo').onclick = () => renderPoForm(myLow(S.boot.items));
   try {
     const list = await api('purchaseList'); S.pos = list;
-    const open = list.filter(p => ['รอเบิกเงิน', 'รับเงินแล้ว', 'ส่งบัญชีแล้ว'].includes(p.status));
+    const open = list.filter(p => ['รอเบิกเงิน', 'รับเงินแล้ว', 'ส่งบัญชีแล้ว', 'รับบางส่วน'].includes(p.status));
     setHead('สั่งซื้อ', open.length + ' รายการยังไม่ปิด');
     $('#app').innerHTML = spSeg('po') + (list.length ? list.map(p => `<button class="card" data-id="${esc(p.id)}" style="border:0;text-align:left;cursor:pointer">
       <div class="between"><b>${esc(p.id)} · ${esc(p.pay)}</b>${statusPill(p.status)}</div>
@@ -958,7 +958,8 @@ function drawPo(po) {
   setHead(po.id, po.pay + ' · ' + money(po.wht ? po.net : po.total) + ' บาท' + (po.wht ? ' (สุทธิ)' : '')); setFoot('');
   const head = `<div class="card"><div class="between"><b>${esc(po.subject)}</b>${statusPill(po.status)}</div>
     <div class="muted">${esc(po.createdShort)} · จ่ายให้ ${esc(po.payee)} · โดย ${esc(po.pname)}</div>
-    <div>${po.lines.map(l => esc(l.name) + ' × ' + l.qty + ' ' + esc(l.unit) + ' = ' + money(l.amount)).join('<br>')}</div>
+    <div>${po.lines.map(l => esc(l.name) + ' × ' + l.qty + ' ' + esc(l.unit) + ' = ' + money(l.amount) + (po.pay === 'โอน' && po.lines.some(x => x.received != null) ? ` <span class="small ${(l.received || 0) >= l.qty ? 'muted' : ''}" style="${(l.received || 0) < l.qty ? 'color:var(--red)' : ''}">· ได้รับ ${l.received || 0}/${l.qty}</span>` : '')).join('<br>')}</div>
+    ${po.note ? `<div class="muted small">หมายเหตุ: ${esc(po.note)}</div>` : ''}
     ${po.vat ? `<div class="muted small">${esc(po.vatMode)} ${money(po.vat)} บาท</div>` : ''}
     ${po.bank ? `<div class="muted small">โอน: ${esc(po.bank)}${po.payDate ? ' · โอนวันที่ ' + esc(po.payDate) : ''}</div>` : ''}
     <div class="between"><span>ยอดรวม</span><b>${money(po.total)} บาท</b></div>
@@ -986,14 +987,34 @@ function drawPo(po) {
       try { const done = await api('closeCash', { id: po.id, actual: $('#act2').value, qty: getQty(), receiptPhoto: receipt }); drawPo(done); toast('ปิดยอดแล้ว ของเข้าสต็อก'); }
       catch (err) { showErr($('#msg'), err); }
     });
-  } else if (po.status === 'ส่งบัญชีแล้ว') {
+  } else if (po.status === 'ส่งบัญชีแล้ว' || po.status === 'รับบางส่วน') {
+    // เลือกรับเฉพาะของที่มาส่งรอบนี้ ที่เหลือรับรอบหน้าได้
+    const rows = po.lines.map(l => { const got = Number(l.received || 0), left = Math.max(0, l.qty - got); return left <= 0
+      ? `<div class="between muted" style="font-size:15px;padding:6px 0"><span>${esc(l.name)}</span><span>ครบแล้ว ${got} ${esc(l.unit)}</span></div>`
+      : `<div class="rcv" style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid #EEF">
+          <input type="checkbox" data-pick="${esc(l.itemId)}" style="width:24px;height:24px;flex:none" aria-label="ได้รับ ${esc(l.name)}">
+          <div class="grow"><div style="font-weight:500">${esc(l.name)}</div><div class="muted small">สั่ง ${l.qty} · ได้รับแล้ว ${got} · ค้าง ${left} ${esc(l.unit)}</div></div>
+          <input class="in" type="number" inputmode="decimal" min="0" max="${left}" style="width:80px;text-align:center" data-rq="${esc(l.itemId)}" value="${left}" aria-label="จำนวนที่มาส่ง ${esc(l.name)}"></div>`; }).join('');
     $('#app').innerHTML = head + `<a class="btn indigo" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(po.pdf)}" target="_blank" rel="noopener" data-file>เปิด PDF เพื่อพิมพ์</a>
-      <div class="card"><b>ของมาส่งแล้ว: จำนวนที่ได้รับ</b>${qtyInputs()}</div><div id="rb"></div><div id="msg"></div>
-      <button class="btn danger" id="cancel">ยกเลิกรายการ</button>` + back;
-    $('#rb').appendChild(photoBox('แนบรูปใบเสร็จ (ไม่บังคับ)', p => receipt = p));
-    setFoot('<button class="btn main" id="act">รับของแล้ว เข้าสต็อก</button>');
+      <div class="card"><div class="between"><b>ของที่มาส่งรอบนี้</b><button class="btn ghost" id="pickAll" type="button" style="width:auto;min-height:34px;padding:2px 12px;font-size:14px">เลือกทั้งหมด</button></div>
+        <div class="muted small">ติ๊กเฉพาะของที่มาส่งแล้ว แก้จำนวนถ้ามาไม่ครบ ของที่ยังไม่มากดรับรอบหน้าได้</div>${rows}
+        <label style="display:flex;gap:10px;align-items:center;margin-top:8px"><input type="checkbox" id="closeRest" style="width:22px;height:22px"><span class="small">ของที่ค้างไม่ต้องรอแล้ว ปิดรายการนี้</span></label></div>
+      <div id="rb"></div><div id="msg"></div>
+      ${po.status === 'ส่งบัญชีแล้ว' ? '<button class="btn danger" id="cancel">ยกเลิกรายการ</button>' : ''}` + back;
+    $('#rb').appendChild(photoBox('แนบรูปใบเสร็จ / ใบส่งของ (ไม่บังคับ)', p => receipt = p));
+    const sync = () => { const n = $('#app').querySelectorAll('[data-pick]:checked').length, cr = $('#closeRest').checked; $('#act').textContent = n ? `รับของที่เลือก (${n} รายการ) เข้าสต็อก` : (cr ? 'ปิดรายการ' : 'เลือกของที่มาส่ง'); };
+    setFoot('<button class="btn main" id="act">เลือกของที่มาส่ง</button>');
+    $('#app').querySelectorAll('[data-pick]').forEach(c => c.onchange = sync);
+    $('#app').querySelectorAll('[data-rq]').forEach(i => i.oninput = () => { const c = $('#app').querySelector(`[data-pick="${i.dataset.rq}"]`); c.checked = Number(i.value) > 0; sync(); });
+    $('#closeRest').onchange = sync;
+    $('#pickAll').onclick = () => { $('#app').querySelectorAll('[data-pick]').forEach(c => c.checked = true); sync(); };
     $('#act').onclick = e => busy(e.target, async () => {
-      try { drawPo(await api('receivePurchase', { id: po.id, qty: getQty(), receiptPhoto: receipt })); toast('รับของเข้าสต็อกแล้ว'); } catch (err) { showErr($('#msg'), err); }
+      const qty = {}; $('#app').querySelectorAll('[data-pick]:checked').forEach(c => qty[c.dataset.pick] = Number($('#app').querySelector(`[data-rq="${c.dataset.pick}"]`).value || 0));
+      const closeRest = $('#closeRest').checked;
+      if (!Object.keys(qty).length && !closeRest) { showErr($('#msg'), new Error('ติ๊กของที่มาส่งรอบนี้ก่อน')); return; }
+      if (closeRest && !confirm('ปิดรายการ ' + po.id + ' ของที่ค้างจะไม่รอรับแล้ว?')) return;
+      try { const r = await api('receivePurchase', { id: po.id, qty, closeRest, receiptPhoto: receipt }); drawPo(r); toast(r.status === 'รับบางส่วน' ? 'รับเข้าสต็อกแล้ว ยังค้างบางรายการ' : 'รับของครบ ปิดรายการแล้ว'); }
+      catch (err) { showErr($('#msg'), err); }
     });
   } else {
     $('#app').innerHTML = (po.status === 'ปิดยอดแล้ว' ? cashStepsHtml(po, 4) : '') + head
