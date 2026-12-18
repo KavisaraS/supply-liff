@@ -30,6 +30,8 @@ textarea.in{height:auto;min-height:70px;padding:10px 12px}
 .seg button.on{background:var(--indigo);color:#fff}
 .step{width:44px;height:44px;border-radius:10px;border:1px solid var(--field);background:#fff;font-size:22px;line-height:1}
 .step.plus{background:var(--indigo);color:#fff;border:0}
+.slipbox .photo img{max-height:150px;width:auto}
+.slipbox .photo{min-height:0}
 .pk{display:flex;gap:6px;margin-top:6px}
 .pk button{border-radius:99px;border:1.5px solid var(--indigo);background:#fff;color:var(--indigo);font-weight:700;font-size:13px;padding:4px 12px;min-height:32px}
 .pk button.on{background:var(--indigo);color:#fff}
@@ -205,17 +207,17 @@ function copyText(t) {
 }
 
 /** ย่อรูปก่อนส่ง (ยาวสุด 1280px) */
-function pickPhoto(box, onPick, camera) {
+function pickPhoto(box, onPick, camera, maxPx) {
   const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
   if (camera) input.setAttribute('capture', 'environment'); // ถ่ายใหม่เท่านั้น (รูปส่งมอบของ) · ที่อื่นเลือกจากคลังรูปได้
   input.onchange = () => {
     const f = input.files[0]; if (!f) return;
     const img = new Image(), url = URL.createObjectURL(f);
     img.onload = () => {
-      const k = Math.min(1, 1280 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      const k = Math.min(1, (maxPx || 1280) / Math.max(img.width, img.height)), c = document.createElement('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      const data = c.toDataURL('image/jpeg', 0.72);
+      const data = c.toDataURL('image/jpeg', maxPx ? 0.82 : 0.72);
       box.innerHTML = `<img src="${data}" alt="รูปที่เลือก"><span class="small muted">แตะเพื่อเปลี่ยนรูป</span>`;
       onPick({ mime: 'image/jpeg', data: data.split(',')[1] });
       URL.revokeObjectURL(url);
@@ -316,7 +318,9 @@ function renderNew() {
   if (!S.others) S.others = [];
   const branch = store.get('branch') || '';
   $('#app').innerHTML = `
-    ${b.me.canProxy ? `<label class="f">เบิกในชื่อ (ฝ่ายจัดการเบิกแทนได้)<select class="in" id="asPid"><option value="">ตัวเอง (${esc(b.me.nick || b.me.name)})</option>${(b.people || []).filter(p => p.pid !== b.me.pid).map(p => `<option value="${esc(p.pid)}" ${p.pid === S.asPid ? 'selected' : ''}>${esc(p.nick ? p.nick + ' · ' + p.name : p.name)}${p.dept ? ' (' + esc(p.dept) + ')' : ''}</option>`).join('')}</select></label>` : ''}
+    ${b.me.canEnterFor ? slipCard() : ''}
+    ${b.me.canEnterFor ? `<label class="f">เบิกในชื่อ (ลงแทนพนักงาน)<select class="in" id="asPid"><option value="">ตัวเอง (${esc(b.me.nick || b.me.name)})</option>${(b.people || []).filter(p => p.pid !== b.me.pid).map(p => `<option value="${esc(p.pid)}" ${p.pid === S.asPid ? 'selected' : ''}>${esc(p.nick ? p.nick + ' · ' + p.name : p.name)}${p.dept ? ' (' + esc(p.dept) + ')' : ''}</option>`).join('')}</select></label>` : ''}
+    ${S.asPid && b.cats.some(c => c.mine) ? `<div class="note small" style="margin:0">ลงแทนพนักงาน: ของในหมวด${esc(b.cats.filter(c => c.mine).map(c => c.name).join(', '))}จะจ่ายและตัดสต็อกทันทีเมื่อกดส่ง</div>` : ''}
     <label class="f">เบิกไปใช้ที่<select class="in" id="branch"><option value="">เลือกสาขา</option>${b.branches.map(x => `<option ${x === branch ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
     <input class="in" id="q" type="search" placeholder="ค้นหาของ เช่น ทิชชู่ น้ำดื่ม" aria-label="ค้นหาของ" autocomplete="off">
     <div class="seg" id="cats" role="tablist">${b.cats.map(c => `<button role="tab" data-c="${c.id}" class="${c.id === S.cat ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div>
@@ -334,6 +338,8 @@ function renderNew() {
   $('#branch').onchange = e => store.set('branch', e.target.value);
   if ($('#asPid')) $('#asPid').onchange = e => { S.asPid = e.target.value || null; renderNew(); };
   $('#addOther').onclick = () => { S.others.push({ name: '', qty: 1, cat: S.cat }); drawOthers(true); };
+  if (b.me.canEnterFor) bindSlip();
+  if (S.slipFill) { const f = S.slipFill; S.slipFill = null; if (f.forWhom) $('#for').value = f.forWhom; if (f.note) $('#note').value = f.note; if (f.forWhom || f.note) $('#app details').open = true; }
   $('#q').oninput = () => { $('#cats').style.display = $('#q').value.trim() ? 'none' : ''; drawItems(); };
   drawItems(); drawOthers(); drawFoot();
   $('#foot').onclick = e => { if (e.target.id === 'send') submitNew(e.target); };
@@ -392,6 +398,44 @@ function drawFoot() {
   if (cur && !$('#foot').hidden) { if (cur.textContent !== label && !cur.disabled) cur.textContent = label; return; }
   setFoot(`<button class="btn main" id="send">${label}</button>`);
 }
+/** ใบเบิกกระดาษ (ผู้ดูแล/ฝ่ายจัดการ): แนบรูป แล้วให้ระบบอ่านรายการมาเติมให้ ตรวจแล้วค่อยส่ง */
+function slipCard() {
+  return `<details class="card" style="gap:8px" ${S.slip ? 'open' : ''}><summary style="cursor:pointer"><b>ใบเบิกกระดาษ (ถ้ามี)</b> <span class="muted small">แนบรูปแล้วให้ระบบอ่านรายการ</span></summary>
+    <div class="muted small" style="margin-top:6px">แนบรูปใบเบิกที่พนักงานส่งมา แล้วกดอ่านรายการ ระบบจะเติมชื่อ สาขา และของให้ ตรวจให้ถูกก่อนกดส่ง รูปจะแนบไปกับใบเบิก</div>
+    <div id="slipBox" class="slipbox"></div>
+    ${S.slip ? '<button class="btn indigo" id="slipRead" type="button">อ่านรายการจากรูป</button>' : ''}
+    ${S.slipMsg ? `<div class="small" id="slipMsg">${S.slipMsg}</div>` : '<div id="slipMsg"></div>'}</details>`;
+}
+function bindSlip() {
+  const box = $('#slipBox'); if (!box) return;
+  const b = photoBox('แนบรูปใบเบิก', p => { S.slip = p; S.slipMsg = ''; renderNew(); }, false);
+  b.onclick = () => pickPhoto(b, p => { S.slip = p; S.slipMsg = ''; renderNew(); }, false, 1800);
+  if (S.slip) b.innerHTML = `<img src="data:${S.slip.mime};base64,${S.slip.data}" alt="รูปใบเบิก"><span class="small muted">แตะเพื่อเปลี่ยนรูป</span>`;
+  box.appendChild(b);
+  if ($('#slipRead')) $('#slipRead').onclick = e => busy(e.target, async () => {
+    try { applySlip(await api('readSlip', { photo: S.slip })); }
+    catch (err) { S.slipMsg = `<span style="color:var(--red)">${esc(err.message)}</span>`; renderNew(); }
+  });
+}
+function applySlip(r) {
+  const b = S.boot, mineCat = (b.cats.find(c => c.mine) || {}).id || S.cat;
+  S.cart = {}; S.mode = {};
+  r.lines.forEach(l => { S.cart[l.itemId] = l.packs > 0 ? l.packs : l.qty; S.mode[l.itemId] = l.packs > 0 ? 'p' : 'u'; });
+  S.others = (r.unknown || []).map(u => ({ name: u.name, qty: u.qty || 1, cat: mineCat }));
+  S.asPid = r.asPid || null;
+  if (r.branch) store.set('branch', r.branch);
+  const first = r.lines[0] && itemById(r.lines[0].itemId); if (first) S.cat = first.cat;
+  const warn = [];
+  if (!r.asPid) warn.push(r.personText ? `ไม่พบชื่อ "${esc(r.personText)}" ในรายชื่อ ใส่ไว้ในช่องเบิกแทน หรือเลือกชื่อเอง` : 'อ่านชื่อผู้เบิกไม่ได้ เลือกชื่อเอง');
+  if (!r.branch) warn.push(r.branchText ? `ไม่พบสาขา "${esc(r.branchText)}" เลือกเอง` : 'เลือกสาขาเอง');
+  if ((r.unknown || []).length) warn.push(r.unknown.length + ' รายการไม่ตรงกับของในระบบ ใส่ไว้ในของที่ไม่มีในรายการ');
+  const noQty = r.lines.filter(l => !l.qty).map(l => esc(l.name));
+  if (noQty.length) warn.push('อ่านจำนวนไม่ได้: ' + noQty.join(', ') + ' ใส่จำนวนเอง');
+  const got = r.lines.filter(l => l.qty).map(l => esc(l.name) + ' × ' + qtyText(l.qty, l.unit, l.packs)).join('<br>');
+  S.slipMsg = `<b>อ่านได้ ${r.lines.length} รายการ${r.personName ? ' · ผู้เบิก ' + esc(r.personName) : ''}${r.date ? ' · ' + esc(r.date) : ''}</b>${got ? '<br>' + got : ''}${warn.length ? '<br><span style="color:var(--red)">' + warn.join('<br>') + '</span>' : ''}<br><span class="muted">ตรวจรายการด้านล่างให้ตรงกับรูปก่อนกดส่ง</span>`;
+  S.slipFill = { forWhom: r.asPid ? '' : (r.personText || ''), note: r.note || '' };
+  renderNew();
+}
 async function submitNew(btn) {
   if (!S.mode) S.mode = {};
   const lines = Object.keys(S.cart).filter(id => S.cart[id] > 0).map(id => {
@@ -403,10 +447,13 @@ async function submitNew(btn) {
       const others = S.others.filter(o => o.name.trim());
       if (others.some(o => !(o.qty > 0))) throw new Error('ใส่จำนวนของที่ไม่มีในรายการให้ครบ');
       if (!$('#placeWrap').hidden && !$('#place').value.trim()) { $('#place').focus(); throw new Error('ระบุที่วางใช้งาน ' + $('#placeFor').textContent.replace(/^· /, '')); }
-      const ids = await api('submitRequest', { branch: $('#branch').value, unitNo: $('#unit').value, place: $('#placeWrap').hidden ? '' : $('#place').value, others, asPid: S.asPid || '', forWhom: $('#for').value, note: $('#note').value, lines });
+      const res = await api('submitRequest', { branch: $('#branch').value, unitNo: $('#unit').value, place: $('#placeWrap').hidden ? '' : $('#place').value, others, asPid: S.asPid || '', forWhom: $('#for').value, note: $('#note').value, lines, slip: S.asPid && S.slip ? S.slip : null });
+      const ids = Array.isArray(res) ? res : res.ids, issued = (res && res.issued) || [], held = (res && res.held) || {};
       const forName = S.asPid ? ((S.boot.people || []).find(p => p.pid === S.asPid) || {}).nick : '';
-      S.cart = {}; S.others = []; S.mode = {};
-      $('#app').innerHTML = `<div class="okbox">ส่งใบเบิกแล้ว ${ids.map(esc).join(', ')}${forName ? '<br>ในชื่อ ' + esc(forName) + ' (ผลการจัดของจะแจ้งที่ LINE ของ ' + esc(forName) + ')' : ''}${ids.length > 1 ? '<br>ของต่างหมวดแยกเป็น ' + ids.length + ' ใบ ส่งถึงผู้ดูแลแต่ละหมวด' : ''}</div>
+      S.cart = {}; S.others = []; S.mode = {}; S.slip = null; S.slipMsg = '';
+      const sent = ids.filter(x => !issued.includes(x));
+      $('#app').innerHTML = `<div class="okbox">${issued.length ? 'บันทึกและจ่ายของแล้ว ' + issued.map(esc).join(', ') + ' (ตัดสต็อกแล้ว)' + (sent.length ? '<br>' : '') : ''}${sent.length ? 'ส่งใบเบิกแล้ว ' + sent.map(esc).join(', ') : ''}${forName ? '<br>ในชื่อ ' + esc(forName) + ' (แจ้งผลที่ LINE ของ ' + esc(forName) + ')' : ''}${sent.length > 1 ? '<br>ของต่างหมวดแยกเป็น ' + sent.length + ' ใบ ส่งถึงผู้ดูแลแต่ละหมวด' : ''}</div>
+        ${Object.keys(held).map(k => `<div class="note small">${esc(k)} ยังไม่จ่าย: ${esc(held[k])} · ใบรออยู่ในเมนูจัดของ</div>`).join('')}
         <button class="btn ghost" id="again">เบิกเพิ่ม</button><button class="btn indigo" id="see">ดูใบของฉัน</button>`;
       setFoot('');
       $('#again').onclick = () => renderNew(); $('#see').onclick = () => { S.tab = 'mine'; route(); };
@@ -426,6 +473,7 @@ async function renderMine() {
       <div>${r.lines.map(l => esc(l.name) + ' × ' + (l.issued != null && l.issued !== l.qty ? l.issued + ' ' + esc(l.unit) : qtyText(l.qty, l.unit, l.packs))).join('<br>')}${r.other ? '<br>อื่นๆ: ' + esc(r.other) : ''}</div>
       ${r.note ? `<div class="muted small">หมายเหตุ: ${esc(r.note)}</div>` : ''}
       ${r.reason ? `<div class="small" style="color:var(--red)">เหตุผล: ${esc(r.reason)}</div>` : ''}
+      ${r.slip ? `<a class="small" href="${esc(r.slip)}" target="_blank" rel="noopener" data-file>ดูรูปใบเบิกกระดาษ</a>` : ''}
       ${r.issuedBy && r.status !== 'ไม่อนุมัติ' ? `<div class="muted small">ผู้จ่าย: ${esc(r.issuedBy)}</div>` : ''}
       ${r.status === 'รอจัดของ' && mineCard ? `<div style="display:flex;gap:8px">${r.lines.length ? `<button class="btn indigo" style="flex:1" data-edit="${esc(r.id)}">แก้ไขรายการ</button>` : ''}<button class="btn ghost" style="flex:1" data-cancel="${esc(r.id)}">ยกเลิกใบเบิก</button></div>` : ''}
       ${r.status === 'จัดของแล้ว' ? `<button class="btn indigo" data-recv="${esc(r.id)}">ได้รับของแล้ว</button>` : ''}
@@ -501,6 +549,7 @@ async function renderPrepare(id, openReject) {
         ${l.onHand < l.qty ? '<div class="small" style="color:var(--red)">ของไม่พอ จ่ายได้สูงสุด ' + l.onHand + '</div>' : ''}</div>`).join('')}
       ${r.other ? `<div class="card"><b>ของอื่นๆ (ไม่มีในรายการ)</b><div>${esc(r.other)}</div><div class="muted small">จัดให้นอกระบบ หรือเพิ่มเป็นสินค้าใหม่ในหน้าสต็อก</div></div>` : ''}
       ${r.note ? `<div class="muted">หมายเหตุผู้เบิก: ${esc(r.note)}</div>` : ''}
+      ${r.slip ? `<a class="btn ghost" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="${esc(r.slip)}" target="_blank" rel="noopener" data-file>ดูรูปใบเบิกกระดาษ</a>` : ''}
       <div class="card"><b>รูปส่งมอบ${needPhoto ? ' (บังคับ)' : ' (ไม่บังคับ)'}</b><div id="pbox"></div></div>
       <div id="msg"></div>`;
     $('#pbox').appendChild(photoBox('ถ่ายรูป', p => photo = p, true));
