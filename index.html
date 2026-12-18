@@ -339,7 +339,6 @@ function renderNew() {
   if ($('#asPid')) $('#asPid').onchange = e => { S.asPid = e.target.value || null; renderNew(); };
   $('#addOther').onclick = () => { S.others.push({ name: '', qty: 1, cat: S.cat }); drawOthers(true); };
   if (b.me.canEnterFor) bindSlip();
-  if (S.slipFill) { const f = S.slipFill; S.slipFill = null; if (f.forWhom) $('#for').value = f.forWhom; if (f.note) $('#note').value = f.note; if (f.forWhom || f.note) $('#app details').open = true; }
   $('#q').oninput = () => { $('#cats').style.display = $('#q').value.trim() ? 'none' : ''; drawItems(); };
   drawItems(); drawOthers(); drawFoot();
   $('#foot').onclick = e => { if (e.target.id === 'send') submitNew(e.target); };
@@ -398,43 +397,18 @@ function drawFoot() {
   if (cur && !$('#foot').hidden) { if (cur.textContent !== label && !cur.disabled) cur.textContent = label; return; }
   setFoot(`<button class="btn main" id="send">${label}</button>`);
 }
-/** ใบเบิกกระดาษ (ผู้ดูแล/ฝ่ายจัดการ): แนบรูป แล้วให้ระบบอ่านรายการมาเติมให้ ตรวจแล้วค่อยส่ง */
+/** ใบเบิกกระดาษ (ผู้ดูแล/ฝ่ายจัดการ): แนบรูปไว้เป็นหลักฐาน ไม่บังคับ · รายการกรอกเองด้านล่าง */
 function slipCard() {
-  return `<details class="card" style="gap:8px" ${S.slip ? 'open' : ''}><summary style="cursor:pointer"><b>ใบเบิกกระดาษ (ถ้ามี)</b> <span class="muted small">แนบรูปแล้วให้ระบบอ่านรายการ</span></summary>
-    <div class="muted small" style="margin-top:6px">แนบรูปใบเบิกที่พนักงานส่งมา แล้วกดอ่านรายการ ระบบจะเติมชื่อ สาขา และของให้ ตรวจให้ถูกก่อนกดส่ง รูปจะแนบไปกับใบเบิก</div>
-    <div id="slipBox" class="slipbox"></div>
-    ${S.slip ? '<button class="btn indigo" id="slipRead" type="button">อ่านรายการจากรูป</button>' : ''}
-    ${S.slipMsg ? `<div class="small" id="slipMsg">${S.slipMsg}</div>` : '<div id="slipMsg"></div>'}</details>`;
+  return `<details class="card" style="gap:8px" ${S.slip ? 'open' : ''}><summary style="cursor:pointer"><b>รูปใบเบิกกระดาษ (ถ้ามี)</b> <span class="muted small">แนบไว้เป็นหลักฐาน</span></summary>
+    <div class="muted small" style="margin-top:6px">แนบรูปใบเบิกที่พนักงานส่งมา รูปจะแนบไปกับใบเบิก กรอกรายการเองด้านล่าง</div>
+    <div id="slipBox" class="slipbox"></div></details>`;
 }
 function bindSlip() {
   const box = $('#slipBox'); if (!box) return;
-  const b = photoBox('แนบรูปใบเบิก', p => { S.slip = p; S.slipMsg = ''; renderNew(); }, false);
-  b.onclick = () => pickPhoto(b, p => { S.slip = p; S.slipMsg = ''; renderNew(); }, false, 1800);
+  const b = photoBox('แนบรูปใบเบิก', p => { S.slip = p; }, false);
+  b.onclick = () => pickPhoto(b, p => { S.slip = p; }, false, 1600);
   if (S.slip) b.innerHTML = `<img src="data:${S.slip.mime};base64,${S.slip.data}" alt="รูปใบเบิก"><span class="small muted">แตะเพื่อเปลี่ยนรูป</span>`;
   box.appendChild(b);
-  if ($('#slipRead')) $('#slipRead').onclick = e => busy(e.target, async () => {
-    try { applySlip(await api('readSlip', { photo: S.slip })); }
-    catch (err) { S.slipMsg = `<span style="color:var(--red)">${esc(err.message)}</span>`; renderNew(); }
-  });
-}
-function applySlip(r) {
-  const b = S.boot, mineCat = (b.cats.find(c => c.mine) || {}).id || S.cat;
-  S.cart = {}; S.mode = {};
-  r.lines.forEach(l => { S.cart[l.itemId] = l.packs > 0 ? l.packs : l.qty; S.mode[l.itemId] = l.packs > 0 ? 'p' : 'u'; });
-  S.others = (r.unknown || []).map(u => ({ name: u.name, qty: u.qty || 1, cat: mineCat }));
-  S.asPid = r.asPid || null;
-  if (r.branch) store.set('branch', r.branch);
-  const first = r.lines[0] && itemById(r.lines[0].itemId); if (first) S.cat = first.cat;
-  const warn = [];
-  if (!r.asPid) warn.push(r.personText ? `ไม่พบชื่อ "${esc(r.personText)}" ในรายชื่อ ใส่ไว้ในช่องเบิกแทน หรือเลือกชื่อเอง` : 'อ่านชื่อผู้เบิกไม่ได้ เลือกชื่อเอง');
-  if (!r.branch) warn.push(r.branchText ? `ไม่พบสาขา "${esc(r.branchText)}" เลือกเอง` : 'เลือกสาขาเอง');
-  if ((r.unknown || []).length) warn.push(r.unknown.length + ' รายการไม่ตรงกับของในระบบ ใส่ไว้ในของที่ไม่มีในรายการ');
-  const noQty = r.lines.filter(l => !l.qty).map(l => esc(l.name));
-  if (noQty.length) warn.push('อ่านจำนวนไม่ได้: ' + noQty.join(', ') + ' ใส่จำนวนเอง');
-  const got = r.lines.filter(l => l.qty).map(l => esc(l.name) + ' × ' + qtyText(l.qty, l.unit, l.packs)).join('<br>');
-  S.slipMsg = `<b>อ่านได้ ${r.lines.length} รายการ${r.personName ? ' · ผู้เบิก ' + esc(r.personName) : ''}${r.date ? ' · ' + esc(r.date) : ''}</b>${got ? '<br>' + got : ''}${warn.length ? '<br><span style="color:var(--red)">' + warn.join('<br>') + '</span>' : ''}<br><span class="muted">ตรวจรายการด้านล่างให้ตรงกับรูปก่อนกดส่ง</span>`;
-  S.slipFill = { forWhom: r.asPid ? '' : (r.personText || ''), note: r.note || '' };
-  renderNew();
 }
 async function submitNew(btn) {
   if (!S.mode) S.mode = {};
@@ -450,7 +424,7 @@ async function submitNew(btn) {
       const res = await api('submitRequest', { branch: $('#branch').value, unitNo: $('#unit').value, place: $('#placeWrap').hidden ? '' : $('#place').value, others, asPid: S.asPid || '', forWhom: $('#for').value, note: $('#note').value, lines, slip: S.asPid && S.slip ? S.slip : null });
       const ids = Array.isArray(res) ? res : res.ids, issued = (res && res.issued) || [], held = (res && res.held) || {};
       const forName = S.asPid ? ((S.boot.people || []).find(p => p.pid === S.asPid) || {}).nick : '';
-      S.cart = {}; S.others = []; S.mode = {}; S.slip = null; S.slipMsg = '';
+      S.cart = {}; S.others = []; S.mode = {}; S.slip = null;
       const sent = ids.filter(x => !issued.includes(x));
       $('#app').innerHTML = `<div class="okbox">${issued.length ? 'บันทึกและจ่ายของแล้ว ' + issued.map(esc).join(', ') + ' (ตัดสต็อกแล้ว)' + (sent.length ? '<br>' : '') : ''}${sent.length ? 'ส่งใบเบิกแล้ว ' + sent.map(esc).join(', ') : ''}${forName ? '<br>ในชื่อ ' + esc(forName) + ' (แจ้งผลที่ LINE ของ ' + esc(forName) + ')' : ''}${sent.length > 1 ? '<br>ของต่างหมวดแยกเป็น ' + sent.length + ' ใบ ส่งถึงผู้ดูแลแต่ละหมวด' : ''}</div>
         ${Object.keys(held).map(k => `<div class="note small">${esc(k)} ยังไม่จ่าย: ${esc(held[k])} · ใบรออยู่ในเมนูจัดของ</div>`).join('')}
