@@ -30,6 +30,9 @@ textarea.in{height:auto;min-height:70px;padding:10px 12px}
 .seg button.on{background:var(--indigo);color:#fff}
 .step{width:44px;height:44px;border-radius:10px;border:1px solid var(--field);background:#fff;font-size:22px;line-height:1}
 .step.plus{background:var(--indigo);color:#fff;border:0}
+.pk{display:flex;gap:6px;margin-top:6px}
+.pk button{border-radius:99px;border:1.5px solid var(--indigo);background:#fff;color:var(--indigo);font-weight:700;font-size:13px;padding:4px 12px;min-height:32px}
+.pk button.on{background:var(--indigo);color:#fff}
 .qty{width:56px;height:44px;text-align:center;font-size:18px;font-weight:700;border:1px solid var(--field);border-radius:10px;background:#fff;color:inherit;font-family:inherit;-moz-appearance:textfield;appearance:textfield;padding:0}
 .qty::-webkit-outer-spin-button,.qty::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .orow{display:flex;gap:6px;align-items:center}.orow .in{min-width:0}
@@ -182,6 +185,7 @@ async function showPdf(u8, name, blobUrl) {
     box.innerHTML = `<div style="color:#fff;padding:30px;text-align:center">แสดงตัวอย่างไม่ได้ (${esc(err.message || err)})<br>ใช้ปุ่มด้านล่าง หรือเปิดไฟล์จากอีเมล</div>`;
   }
 }
+const qtyText = (q, unit, packs) => packs > 0 ? `${packs} แพ็ค (${q} ${esc(unit)})` : `${q} ${esc(unit)}`;
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
 function showErr(el, e) { el.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 function setHead(t, sub) { $('#title').textContent = t; $('#subtitle').textContent = sub || ''; }
@@ -318,6 +322,7 @@ function renderNew() {
     <div class="seg" id="cats" role="tablist">${b.cats.map(c => `<button role="tab" data-c="${c.id}" class="${c.id === S.cat ? 'on' : ''}">${esc(c.name)}</button>`).join('')}</div>
     <div id="items" style="display:flex;flex-direction:column;gap:8px"></div>
     <div id="unitWrap" hidden><label class="f">เลขยูนิต (ของแจกลูกบ้าน)<input class="in" id="unit" placeholder="เช่น BP-38" autocapitalize="characters"></label></div>
+    <div id="placeWrap" hidden><label class="f"><span>วางใช้งานที่ (บังคับ) <span class="muted small" id="placeFor"></span></span><input class="in" id="place" placeholder="เช่น ห้องน้ำหญิง ชั้น 1, โต๊ะรับแขก"></label></div>
     <div class="f"><b style="font-size:15px">ของที่ไม่มีในรายการ</b><div id="others" style="display:flex;flex-direction:column;gap:8px"></div>
       <button class="btn ghost" id="addOther" type="button">+ เพิ่มของที่ไม่มีในรายการ</button></div>
     <details><summary class="muted" style="padding:6px 0;cursor:pointer">เบิกแทนคนอื่น / หมายเหตุ</summary>
@@ -334,15 +339,18 @@ function renderNew() {
   $('#foot').onclick = e => { if (e.target.id === 'send') submitNew(e.target); };
 }
 function drawItems() {
+  if (!S.mode) S.mode = {};
   const k = ($('#q') && $('#q').value.trim().toLowerCase()) || '';
   const list = k ? S.boot.items.filter(i => i.name.toLowerCase().includes(k)) : S.boot.items.filter(i => i.cat === S.cat);
   $('#items').innerHTML = list.length ? list.map(i => `
     <div class="card" style="flex-direction:row;align-items:center;padding:10px 12px">
-      <div class="grow"><div style="font-weight:500">${esc(i.name)}</div><div class="muted small">${esc(i.unit)}${k ? ' · ' + esc(catName(i.cat)) : ''}${i.needUnit ? ' · ต้องใส่เลขยูนิต' : ''}</div></div>
+      <div class="grow"><div style="font-weight:500">${esc(i.name)}</div><div class="muted small">${i.packSize ? '' : esc(i.unit)}${k ? (i.packSize ? '' : ' · ') + esc(catName(i.cat)) : ''}${i.needUnit ? ' · ต้องใส่เลขยูนิต' : ''}${i.needPlace ? ' · ต้องระบุที่วาง' : ''}</div>
+        ${i.packSize ? `<div class="pk" role="group" aria-label="เบิกเป็น"><button type="button" data-pk="${i.id}" data-m="u" class="${S.mode[i.id] === 'p' ? '' : 'on'}">${esc(i.unit)}</button><button type="button" data-pk="${i.id}" data-m="p" class="${S.mode[i.id] === 'p' ? 'on' : ''}">แพ็ค (${i.packSize} ${esc(i.unit)})</button></div>` : ''}</div>
       <button class="step" data-d="-1" data-i="${i.id}" aria-label="ลด ${esc(i.name)}">−</button>
       <input class="qty" id="q_${i.id}" data-i="${i.id}" type="number" inputmode="numeric" min="0" step="1" value="${S.cart[i.id] || 0}" aria-label="จำนวน ${esc(i.name)}">
       <button class="step plus" data-d="1" data-i="${i.id}" aria-label="เพิ่ม ${esc(i.name)}">+</button>
     </div>`).join('') : (k ? '<div class="muted">ไม่พบ "' + esc(k) + '"</div><button class="btn ghost" id="addK" type="button">+ เพิ่ม "' + esc(k) + '" เป็นของที่ไม่มีในรายการ</button>' : '<div class="muted">ยังไม่มีสินค้าในหมวดนี้</div>');
+  $('#items').querySelectorAll('[data-pk]').forEach(b => b.onclick = () => { S.mode[b.dataset.pk] = b.dataset.m; drawItems(); drawFoot(); });
   $('#items').querySelectorAll('.step').forEach(btn => btn.onclick = () => {
     const id = btn.dataset.i; S.cart[id] = Math.max(0, (S.cart[id] || 0) + Number(btn.dataset.d));
     $('#q_' + id).value = S.cart[id]; drawFoot();
@@ -378,19 +386,26 @@ function drawFoot() {
   const n = Object.values(S.cart).filter(x => x > 0).length + (S.others || []).filter(o => o.name.trim()).length;
   const needUnit = Object.keys(S.cart).some(id => S.cart[id] > 0 && itemById(id).needUnit);
   $('#unitWrap').hidden = !needUnit;
+  const placeNames = Object.keys(S.cart).filter(id => S.cart[id] > 0 && itemById(id).needPlace).map(id => itemById(id).name);
+  $('#placeWrap').hidden = !placeNames.length; $('#placeFor').textContent = placeNames.length ? '· ' + placeNames.join(', ') : '';
   const label = `ส่งใบเบิก (${n} รายการ)`, cur = $('#send');
   if (cur && !$('#foot').hidden) { if (cur.textContent !== label && !cur.disabled) cur.textContent = label; return; }
   setFoot(`<button class="btn main" id="send">${label}</button>`);
 }
 async function submitNew(btn) {
-  const lines = Object.keys(S.cart).filter(id => S.cart[id] > 0).map(id => ({ itemId: id, qty: S.cart[id] }));
+  if (!S.mode) S.mode = {};
+  const lines = Object.keys(S.cart).filter(id => S.cart[id] > 0).map(id => {
+    const it = itemById(id), p = it.packSize && S.mode[id] === 'p';
+    return { itemId: id, qty: p ? S.cart[id] * it.packSize : S.cart[id], packs: p ? S.cart[id] : 0 };
+  });
   await busy(btn, async () => {
     try {
       const others = S.others.filter(o => o.name.trim());
       if (others.some(o => !(o.qty > 0))) throw new Error('ใส่จำนวนของที่ไม่มีในรายการให้ครบ');
-      const ids = await api('submitRequest', { branch: $('#branch').value, unitNo: $('#unit').value, others, asPid: S.asPid || '', forWhom: $('#for').value, note: $('#note').value, lines });
+      if (!$('#placeWrap').hidden && !$('#place').value.trim()) { $('#place').focus(); throw new Error('ระบุที่วางใช้งาน ' + $('#placeFor').textContent.replace(/^· /, '')); }
+      const ids = await api('submitRequest', { branch: $('#branch').value, unitNo: $('#unit').value, place: $('#placeWrap').hidden ? '' : $('#place').value, others, asPid: S.asPid || '', forWhom: $('#for').value, note: $('#note').value, lines });
       const forName = S.asPid ? ((S.boot.people || []).find(p => p.pid === S.asPid) || {}).nick : '';
-      S.cart = {}; S.others = [];
+      S.cart = {}; S.others = []; S.mode = {};
       $('#app').innerHTML = `<div class="okbox">ส่งใบเบิกแล้ว ${ids.map(esc).join(', ')}${forName ? '<br>ในชื่อ ' + esc(forName) + ' (ผลการจัดของจะแจ้งที่ LINE ของ ' + esc(forName) + ')' : ''}${ids.length > 1 ? '<br>ของต่างหมวดแยกเป็น ' + ids.length + ' ใบ ส่งถึงผู้ดูแลแต่ละหมวด' : ''}</div>
         <button class="btn ghost" id="again">เบิกเพิ่ม</button><button class="btn indigo" id="see">ดูใบของฉัน</button>`;
       setFoot('');
@@ -408,19 +423,50 @@ async function renderMine() {
     const card = (r, mineCard) => `<div class="card">
       <div class="between"><b>${esc(r.id)}</b>${statusPill(r.status)}</div>
       <div class="muted">${esc(r.createdShort)} · ${esc(r.branch)}${r.unitNo ? ' · ยูนิต ' + esc(r.unitNo) : ''}${mineCard && !r.byMe ? '' : ' · ' + esc(r.pname)}${r.byName ? ' · ' + (r.byMe ? 'คุณ' : esc(r.byName)) + 'กดเบิกแทน' : ''}</div>
-      <div>${r.lines.map(l => esc(l.name) + ' × ' + (l.issued != null ? l.issued : l.qty) + ' ' + esc(l.unit)).join('<br>')}${r.other ? '<br>อื่นๆ: ' + esc(r.other) : ''}</div>
+      <div>${r.lines.map(l => esc(l.name) + ' × ' + (l.issued != null && l.issued !== l.qty ? l.issued + ' ' + esc(l.unit) : qtyText(l.qty, l.unit, l.packs))).join('<br>')}${r.other ? '<br>อื่นๆ: ' + esc(r.other) : ''}</div>
+      ${r.note ? `<div class="muted small">หมายเหตุ: ${esc(r.note)}</div>` : ''}
       ${r.reason ? `<div class="small" style="color:var(--red)">เหตุผล: ${esc(r.reason)}</div>` : ''}
       ${r.issuedBy && r.status !== 'ไม่อนุมัติ' ? `<div class="muted small">ผู้จ่าย: ${esc(r.issuedBy)}</div>` : ''}
-      ${r.status === 'รอจัดของ' && mineCard ? `<button class="btn ghost" data-cancel="${esc(r.id)}">ยกเลิกใบเบิก</button>` : ''}
+      ${r.status === 'รอจัดของ' && mineCard ? `<div style="display:flex;gap:8px">${r.lines.length ? `<button class="btn indigo" style="flex:1" data-edit="${esc(r.id)}">แก้ไขรายการ</button>` : ''}<button class="btn ghost" style="flex:1" data-cancel="${esc(r.id)}">ยกเลิกใบเบิก</button></div>` : ''}
       ${r.status === 'จัดของแล้ว' ? `<button class="btn indigo" data-recv="${esc(r.id)}">ได้รับของแล้ว</button>` : ''}
     </div>`;
     $('#app').innerHTML = (mine.length ? mine.map(r => card(r, true)).join('') : '<div class="muted">ยังไม่มีใบเบิก</div>')
       + (others.length ? `<h2>รอรับของที่ ${esc(branch)} (กดรับแทนได้)</h2>` + others.map(r => card(r, false)).join('') : '');
+    $('#app').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => editReq(mine.find(r => r.id === b.dataset.edit)));
     $('#app').querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => busy(b, async () => {
       try { await api('cancelRequest', { id: b.dataset.cancel }); toast('ยกเลิกแล้ว'); renderMine(); } catch (e) { toast(e.message); } }));
     $('#app').querySelectorAll('[data-recv]').forEach(b => b.onclick = () => busy(b, async () => {
       try { await api('confirmReceived', { id: b.dataset.recv }); toast('ยืนยันรับแล้ว'); renderMine(); } catch (e) { toast(e.message); } }));
   } catch (e) { showErr($('#app'), e); }
+}
+
+/** แก้ใบที่ยังรอจัดของ: ลดจำนวน / ตัดรายการออก (เพิ่มไม่ได้) */
+function editReq(r) {
+  const rows = r.lines.map(l => {
+    const it = itemById(l.itemId) || {}, ps = l.packs > 0 && it.packSize ? it.packSize : 0;
+    return { itemId: l.itemId, name: l.name, unit: l.unit, ps, max: ps ? l.packs : l.qty, n: ps ? l.packs : l.qty };
+  });
+  const s = openSheet(`<b>แก้ไขรายการ ${esc(r.id)}</b><div class="muted small">ลดจำนวน หรือกด × ตัดรายการที่ไม่เอาออก · ถ้าจะเอาเพิ่มให้ยื่นใบใหม่</div>
+    <div id="ed" style="display:flex;flex-direction:column;gap:8px"></div><div id="m2"></div>
+    <button class="btn indigo" id="ok">บันทึกการแก้ไข</button><button class="btn ghost" id="cc">ปิด</button>`);
+  const draw = () => {
+    $('#ed', s.el).innerHTML = rows.map((x, n) => `<div class="card" style="flex-direction:row;align-items:center;padding:10px 12px;${x.n ? '' : 'opacity:.5'}">
+      <div class="grow"><div style="font-weight:500">${esc(x.name)}</div><div class="muted small">${x.n ? (x.ps ? x.n + ' แพ็ค (' + x.n * x.ps + ' ' + esc(x.unit) + ')' : x.n + ' ' + esc(x.unit)) : 'ตัดออก'} · ขอไว้ ${x.ps ? x.max + ' แพ็ค' : x.max + ' ' + esc(x.unit)}</div></div>
+      <button class="step" data-e="${n}" data-d="-1" aria-label="ลด ${esc(x.name)}">−</button>
+      <span class="qty" style="display:inline-flex;align-items:center;justify-content:center">${x.n}</span>
+      <button class="step plus" data-e="${n}" data-d="1" aria-label="เพิ่ม ${esc(x.name)}" ${x.n >= x.max ? 'disabled style="opacity:.35"' : ''}>+</button>
+      <button class="x" data-z="${n}" type="button" aria-label="ตัด ${esc(x.name)} ออก">×</button></div>`).join('');
+    $('#ed', s.el).querySelectorAll('[data-e]').forEach(b => b.onclick = () => { const x = rows[b.dataset.e]; x.n = Math.min(x.max, Math.max(0, x.n + Number(b.dataset.d))); draw(); });
+    $('#ed', s.el).querySelectorAll('[data-z]').forEach(b => b.onclick = () => { rows[b.dataset.z].n = 0; draw(); });
+  };
+  draw();
+  $('#cc', s.el).onclick = s.close;
+  $('#ok', s.el).onclick = e => busy(e.target, async () => {
+    try {
+      await api('editRequest', { id: r.id, lines: rows.filter(x => x.n > 0).map(x => ({ itemId: x.itemId, qty: x.ps ? x.n * x.ps : x.n, packs: x.ps ? x.n : 0 })) });
+      s.close(); toast('แก้ไขแล้ว แจ้งผู้ดูแลแล้ว'); renderMine();
+    } catch (err) { showErr($('#m2', s.el), err); }
+  });
 }
 
 // ===================================================== ผู้ดูแล: จัดของ
@@ -433,7 +479,7 @@ async function renderQueue() {
     $('#app').innerHTML = list.length ? list.map(r => `<button class="card" style="border:0;text-align:left;cursor:pointer" data-id="${esc(r.id)}">
       <div class="between"><b>${esc(r.id)} · ${esc(r.branch)}</b><span class="pill ${r.mine ? 'p-wait' : 'p-off'}">${esc(catName(r.cat))}</span></div>
       <div class="muted">${esc(r.pname)}${r.forWhom ? ' (แทน ' + esc(r.forWhom) + ')' : ''}${r.byName ? ' · ' + esc(r.byName) + 'กดเบิกแทน' : ''} · ${esc(r.createdShort)}</div>
-      <div>${r.lines.map(l => esc(l.name) + ' × ' + l.qty).join(', ')}${r.other ? (r.lines.length ? ', ' : '') + 'อื่นๆ: ' + esc(r.other) : ''}</div></button>`).join('')
+      <div>${r.lines.map(l => esc(l.name) + ' × ' + qtyText(l.qty, l.unit, l.packs)).join(', ')}${r.other ? (r.lines.length ? ', ' : '') + 'อื่นๆ: ' + esc(r.other) : ''}</div>${r.note ? `<div class="muted small">${esc(r.note)}</div>` : ''}</button>`).join('')
       : '<div class="okbox">ไม่มีใบรอจัดของ</div>';
     $('#app').querySelectorAll('[data-id]').forEach(b => b.onclick = () => renderPrepare(b.dataset.id));
   } catch (e) { showErr($('#app'), e); }
@@ -450,7 +496,7 @@ async function renderPrepare(id, openReject) {
       <div class="muted">ผู้เบิก: ${esc(r.pname)}${r.forWhom ? ' (แทน ' + esc(r.forWhom) + ')' : ''}${r.byName ? ' · ' + esc(r.byName) + 'กดเบิกแทน' : ''} · ${esc(r.created)}${r.unitNo ? ' · ยูนิต ' + esc(r.unitNo) : ''}</div>
       ${r.lines.map(l => `<div class="card">
         <div style="font-weight:700">${esc(l.name)}</div>
-        <div class="muted">ขอ ${l.qty} · คงเหลือ ${l.onHand} ${esc(l.unit)}${l.last ? ' · สาขานี้เบิกครั้งก่อน ' + esc(l.last) : ''}</div>
+        <div class="muted">ขอ ${l.packs > 0 ? l.packs + ' แพ็ค = ' + l.qty : l.qty} · คงเหลือ ${l.onHand} ${esc(l.unit)}${l.last ? ' · สาขานี้เบิกครั้งก่อน ' + esc(l.last) : ''}</div>
         <label class="between" style="font-size:15px">จ่ายจริง<input type="number" inputmode="numeric" min="0" class="in" style="width:100px;text-align:center" data-q="${esc(l.itemId)}" value="${Math.min(l.qty, l.onHand)}"></label>
         ${l.onHand < l.qty ? '<div class="small" style="color:var(--red)">ของไม่พอ จ่ายได้สูงสุด ' + l.onHand + '</div>' : ''}</div>`).join('')}
       ${r.other ? `<div class="card"><b>ของอื่นๆ (ไม่มีในรายการ)</b><div>${esc(r.other)}</div><div class="muted small">จัดให้นอกระบบ หรือเพิ่มเป็นสินค้าใหม่ในหน้าสต็อก</div></div>` : ''}
